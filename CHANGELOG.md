@@ -2,7 +2,7 @@
 
 This repository starts at 1.2.0. Earlier builds (1.0.0 to 1.1.12) were shipped as signed APKs while
 the project was developed without version control, so they have no tags, commits or diffs here. Their
-change notes exist only in the build report that went with each one.
+notes are reconstructed from the build reports sent with each one, in [HISTORY.md](HISTORY.md).
 
 ## 1.2.0 - versionCode 24
 
