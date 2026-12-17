@@ -1,5 +1,9 @@
 # TV Remote: install and pairing guide
 
+**If you are coming from an earlier build: uninstall the old app first, then install this one and pair
+the TV again.** The app identity changed in 1.2.1, so this build cannot install over the old one and
+the old pairing does not carry across.
+
 A phone remote for Android TV / Google TV sets (TCL Google TV included). Black and yellow, one screen.
 
 ## What you need
@@ -18,8 +22,8 @@ failing silently: if a device answers on the network but is not an Android TV, y
 
 `tvremote-debug.apk` is the same app signed with a debug key, for testing. Use the release one.
 
-Version 1.2.0 targets Android 15 (targetSdk 35) and installs on Android 7.0 and newer. It uses the same
-package name and signing key as the first build, so it installs straight over it; nothing to uninstall.
+Version 1.2.1 targets Android 15 (targetSdk 35) and installs on Android 7.0 and newer. It is a fresh
+install under its own package name and signing key; uninstall any earlier build before installing it.
 
 If Play Protect still shows a warning, it is the normal one for an app that does not come from the Play
 Store (unknown developer), not the "built for an older Android version" warning the 1.0 build got. Tap

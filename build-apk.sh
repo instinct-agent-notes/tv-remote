@@ -19,7 +19,7 @@ $BT/aapt2 link -o "$OUT/app-unsigned.apk" \
   --manifest src/main/AndroidManifest.xml \
   --java build/gen \
   --min-sdk-version $MIN_SDK --target-sdk-version $TARGET_SDK \
-  --version-code 24 --version-name 1.2.0 \
+  --version-code 25 --version-name 1.2.1 \
   "$OUT/res.zip"
 
 javac -source 8 -target 8 -bootclasspath "$ANDROID_JAR:$BT/core-lambda-stubs.jar" -classpath "$ANDROID_JAR" \
@@ -49,18 +49,23 @@ $BT/apksigner sign --ks keystore/debug.keystore --ks-pass pass:android --key-pas
   --v3-signing-enabled true --out "$OUT/tvremote-debug.apk" "$OUT/app-aligned.apk"
 
 # Release build: same code, signed with the project's own key.
-if [ ! -f keystore/release.keystore ]; then
+# The keystore is not in the repository. It lives in keystore/ next to this script, and the password
+# is in keystore/release-password.txt (both ignored by git). Losing either means updates can no longer
+# be signed over the installed app.
+KS=keystore/release-sherook.keystore
+KSPASS=keystore/release-password.txt
+if [ ! -f "$KS" ]; then
   mkdir -p keystore
-  if [ ! -f keystore/release-password.txt ]; then
-    python3 -c "import secrets; print(secrets.token_urlsafe(24))" > keystore/release-password.txt
+  if [ ! -f "$KSPASS" ]; then
+    python3 -c "import secrets; print(secrets.token_urlsafe(24))" > "$KSPASS"
   fi
-  PASS=$(cat keystore/release-password.txt)
-  keytool -genkeypair -keystore keystore/release.keystore -storepass "$PASS" -keypass "$PASS" \
+  PASS=$(cat "$KSPASS")
+  keytool -genkeypair -keystore "$KS" -storepass "$PASS" -keypass "$PASS" \
     -alias tvremote -keyalg RSA -keysize 2048 -validity 10000 \
     -dname "CN=Sherook TV Remote, O=Sherook, C=EG" >/dev/null 2>&1
 fi
-PASS=$(cat keystore/release-password.txt)
-$BT/apksigner sign --ks keystore/release.keystore --ks-pass "pass:$PASS" --key-pass "pass:$PASS" \
+PASS=$(cat "$KSPASS")
+$BT/apksigner sign --ks "$KS" --ks-pass "pass:$PASS" --key-pass "pass:$PASS" \
   --ks-key-alias tvremote --v1-signing-enabled true --v2-signing-enabled true \
   --v3-signing-enabled true --out "$OUT/tvremote-release.apk" "$OUT/app-aligned.apk"
 
