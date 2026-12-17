@@ -64,6 +64,11 @@ public class TvConnectionTest {
         }
 
         @Override
+        public void typeText(String text) throws IOException {
+            texts.add(text);
+        }
+
+        @Override
         public void sendText(String text) throws IOException {
             if (sendFailure != null) {
                 throw sendFailure;
@@ -354,5 +359,54 @@ public class TvConnectionTest {
         connection.connect("192.168.1.6");
         awaitState(connection, TvConnection.State.READY);
         assertEquals("two silent attempts plus the one that worked", 3, opened.size());
+    }
+
+    @Test
+    public void oneSupervisorMeansOneLoopAndOneAttemptSequence() throws Exception {
+        // Three observers asked for a connection at once and the app ran three loops, each starting
+        // its own backoff at attempt one, so a switched-off TV was hit every few seconds.
+        final List<FakeSession> opened = new ArrayList<FakeSession>();
+        final List<String> attempts = new ArrayList<String>();
+        TvConnection connection = new TvConnection(new TvConnection.Factory() {
+            @Override
+            public TvConnection.Session open(String host) {
+                FakeSession session = new FakeSession(false);
+                session.connectFailure = new TvErrors.NoTvServiceException("off", null);
+                opened.add(session);
+                attempts.add(host);
+                return session;
+            }
+        });
+        connection.setRetryBackoffMillis(60, 60, 60);
+        connection.requestConnect("192.168.1.6");
+        connection.requestConnect("192.168.1.6");
+        connection.requestConnect("192.168.1.6");
+        Thread.sleep(40);
+        assertEquals("only one loop may be running", 1, opened.size());
+        assertTrue(connection.isWorking());
+        // The single loop walks its own schedule: attempt 2, 3, 4 - not three fresh attempt 1s.
+        Thread.sleep(260);
+        assertEquals("one attempt sequence, not three", 4, opened.size());
+    }
+
+    @Test
+    public void aPowerOffStopBlocksAutomaticReconnects() throws Exception {
+        final List<FakeSession> opened = new ArrayList<FakeSession>();
+        TvConnection connection = new TvConnection(new TvConnection.Factory() {
+            @Override
+            public TvConnection.Session open(String host) {
+                opened.add(new FakeSession(false));
+                return new FakeSession(false);
+            }
+        });
+        connection.connect("192.168.1.6");
+        connection.stopForPowerOff("The TV is off");
+        connection.requestConnect("192.168.1.6");
+        connection.requestConnect("192.168.1.6");
+        Thread.sleep(80);
+        assertEquals("nothing may connect while the TV is known to be off", 1, opened.size());
+        connection.connect("192.168.1.6");
+        Thread.sleep(80);
+        assertEquals("the user asking again does connect", 2, opened.size());
     }
 }

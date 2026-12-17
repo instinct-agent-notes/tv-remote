@@ -100,6 +100,11 @@ public final class RemoteClient implements Closeable {
     private volatile int activeFeatures;
     private volatile boolean ready;
     private volatile int audioDeviceId;
+    /** When the TV last told us about a text field (field 22) or answered an injected key. */
+    private volatile long textFieldSeenAt;
+    private volatile boolean fieldAnnounced;
+    /** How long a field announcement counts as current. */
+    private static final long TEXT_FIELD_MEMORY_MS = 60000L;
     private volatile String tvError;
 
     public RemoteClient(String host, Identity identity, Listener listener) {
@@ -220,6 +225,32 @@ public final class RemoteClient implements Closeable {
      * <p>This is what a phone IME does: the TV's field mirrors the phone's, so deleting characters
      * works as well as adding them.
      */
+    /**
+     * Sends one typed character to the TV's focused field.
+     *
+     * <p>Field 20 (RemoteImeKeyInject) is the per-keystroke channel: the TV's field takes the text as
+     * it is typed, so nothing has to wait for a send button.
+     */
+    public void typeCharacter(String text) throws IOException {
+        if (text == null || text.length() == 0) {
+            return;
+        }
+        imeCounter++;
+        send(RemoteMessages.imeKeyInject(imeCounter, text, text.length(), text.length(),
+                "TV Remote"));
+    }
+
+    /** True when the TV has told us it has a field open recently. */
+    public boolean hasTextField() {
+        long seen = textFieldSeenAt;
+        return seen > 0 && System.currentTimeMillis() - seen < TEXT_FIELD_MEMORY_MS;
+    }
+
+    /** The field counter the TV gave us, or 0 when it never announced a field. */
+    public int textFieldCounter() {
+        return textFieldCounter;
+    }
+
     public void sendText(String text) throws IOException {
         String value = text == null ? "" : text;
         imeCounter++;
@@ -288,6 +319,7 @@ public final class RemoteClient implements Closeable {
                 break;
             case RemoteMessages.F_IME_SHOW_REQUEST: {
                 textFieldCounter = message.textFieldCounter;
+                textFieldSeenAt = System.currentTimeMillis();
                 boolean focused = message.textFieldLabel != null
                         || (message.textFieldValue != null && message.textFieldValue.length() > 0)
                         || message.textFieldCounter > 0;
@@ -310,9 +342,15 @@ public final class RemoteClient implements Closeable {
                 break;
             case RemoteMessages.F_IME_KEY_INJECT:
             case RemoteMessages.F_IME_BATCH_EDIT:
-                // Field 20 (and 21) are the input-method messages this client sends to the TV. Some
-                // sets echo the last one back. Nothing to do with an echo, and logging it as
-                // "unhandled" on every connection was noise.
+                // Field 20 is the IME channel talking back: the set acknowledges the injected key
+                // (43 bytes in his log) or reports the state of its field. Treat it as proof that
+                // the TV has a live text field, which is what the UI needs to stop saying "open a
+                // text field first", and stop logging it as unhandled on every connection.
+                textFieldSeenAt = System.currentTimeMillis();
+                if (imeListener != null && !fieldAnnounced) {
+                    fieldAnnounced = true;
+                    imeListener.onTextField(true, null);
+                }
                 break;
             default:
                 ProtoLog.add("TV sent unhandled field " + message.field);

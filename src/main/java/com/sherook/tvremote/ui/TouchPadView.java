@@ -6,6 +6,9 @@ import android.graphics.Paint;
 import android.view.MotionEvent;
 import android.view.View;
 
+import com.sherook.tvremote.app.Appearance;
+import com.sherook.tvremote.app.PointerSpeed;
+
 /**
  * The touch page.
  *
@@ -31,6 +34,8 @@ final class TouchPadView extends View {
     private final Paint hint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float stepPx;
     private final float tapSlopPx;
+    /** Keeps the sub-step remainder, so a slow drag still moves the cursor. */
+    private final PointerSpeed pointer;
 
     private Sink sink;
     private float anchorX;
@@ -50,6 +55,7 @@ final class TouchPadView extends View {
         hint.setTextAlign(Paint.Align.CENTER);
         stepPx = Ui.dp(context, STEP_DP);
         tapSlopPx = Ui.dp(context, TAP_SLOP_DP);
+        pointer = new PointerSpeed(stepPx);
         setBackground(Ui.outlined(Ui.SURFACE, Ui.BORDER, 28, context));
     }
 
@@ -80,6 +86,7 @@ final class TouchPadView extends View {
                 lastX = anchorX;
                 lastY = anchorY;
                 moved = false;
+                pointer.reset();
                 return true;
             case MotionEvent.ACTION_MOVE:
                 float dx = event.getX() - lastX;
@@ -88,14 +95,23 @@ final class TouchPadView extends View {
                         || Math.abs(event.getY() - anchorY) > tapSlopPx) {
                     moved = true;
                 }
-                if (Math.abs(dx) > stepPx || Math.abs(dy) > stepPx) {
-                    if (Math.abs(dx) > Math.abs(dy)) {
-                        emit(dx > 0 ? RIGHT : LEFT);
+                // Every frame is scaled by the sensitivity and the remainder is kept, so a slow drag
+                // still moves and a fast one moves several steps at once.
+                PointerSpeed.Move move = pointer.consume(dx, dy,
+                        Appearance.pointerSensitivity());
+                lastX = event.getX();
+                lastY = event.getY();
+                if (move.steps != 0) {
+                    int direction;
+                    if (move.axis == PointerSpeed.Move.AXIS_X) {
+                        direction = move.steps > 0 ? RIGHT : LEFT;
                     } else {
-                        emit(dy > 0 ? DOWN : UP);
+                        direction = move.steps > 0 ? DOWN : UP;
                     }
-                    lastX = event.getX();
-                    lastY = event.getY();
+                    int count = Math.min(4, Math.abs(move.steps));
+                    for (int i = 0; i < count; i++) {
+                        emit(direction);
+                    }
                 }
                 return true;
             case MotionEvent.ACTION_UP:

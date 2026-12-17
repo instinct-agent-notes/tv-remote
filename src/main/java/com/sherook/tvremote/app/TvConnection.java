@@ -39,6 +39,9 @@ public final class TvConnection {
         /** Sends the whole text field to the TV. */
         void sendText(String text) throws IOException;
 
+        /** Sends one typed piece to the TV's field, as the character is typed. */
+        void typeText(String text) throws IOException;
+
         /** True when the TV accepts text from the phone. */
         boolean imeAvailable();
 
@@ -71,6 +74,10 @@ public final class TvConnection {
     private volatile Listener listener;
     private volatile boolean closed;
     private volatile boolean paused;
+    /** True while a connect loop is running, so a second request cannot start another one. */
+    private volatile boolean loopRunning;
+    /** Set when the TV said it is going off: automatic connects stay away until the user asks. */
+    private volatile boolean retrySuppressed;
     private volatile String lastHost;
     /** Bumped by every connect, pause and power-off stop, so only the newest loop acts. */
     private volatile int generation;
@@ -117,6 +124,31 @@ public final class TvConnection {
         }
     }
 
+    /**
+     * Asks for a connection from anywhere that is not the user picking a device.
+     *
+     * <p>One supervisor per app: if a loop is already running for this address it is left alone, so
+     * a wake retry, a discovery refresh and a resume cannot each start their own loop with its own
+     * attempt counter. That is what kept a switched-off TV under a connect every few seconds.
+     */
+    public void requestConnect(final String host) {
+        synchronized (this) {
+            if (retrySuppressed) {
+                return;
+            }
+            if (loopRunning && host != null && host.equals(lastHost)) {
+                return;
+            }
+        }
+        connect(host);
+    }
+
+    /** True while a connect loop owns the connection. */
+    public boolean isWorking() {
+        return loopRunning;
+    }
+
+    /** The user asked for this connection: it clears a power-off stop and replaces the loop. */
     public void connect(final String host) {
         // One loop at a time, and one session at a time. A powered-off TV used to be hammered with a
         // new TLS connection every one to four seconds because two loops ran side by side.
@@ -126,6 +158,8 @@ public final class TvConnection {
             mine = ++generation;
             closed = false;
             paused = false;
+            retrySuppressed = false;
+            loopRunning = true;
             lastHost = host;
             previous = session;
             session = null;
@@ -159,6 +193,7 @@ public final class TvConnection {
                 if (current != null) {
                     current.close();
                 }
+                finishLoop(mine);
                 return;
             }
             try {
@@ -167,6 +202,7 @@ public final class TvConnection {
                 if (current(mine) && !closed) {
                     setState(State.READY, "Connected");
                 }
+                finishLoop(mine);
                 return;
             } catch (Throwable t) {
                 if (current != null) {
@@ -175,10 +211,12 @@ public final class TvConnection {
                 session = null;
                 ProtocolLog.add("attempt " + attempt + " failed: " + t);
                 if (!current(mine) || closed) {
+                    finishLoop(mine);
                     return;
                 }
                 if (attempt > backoff.length) {
                     setState(State.FAILED, describe(t, host));
+                    finishLoop(mine);
                     return;
                 }
                 // A set that is off, or whose remote service has just closed its port, answers
@@ -186,9 +224,11 @@ public final class TvConnection {
                 // is happening rather than repeating "not reachable".
                 setState(State.CONNECTING, retryText(t, attempt + 1, host));
                 if (!sleep(backoffMillis(attempt))) {
+                    finishLoop(mine);
                     return;
                 }
                 if (!current(mine) || closed) {
+                    finishLoop(mine);
                     return;
                 }
                 current = factory.open(host);
@@ -196,6 +236,7 @@ public final class TvConnection {
                     if (current(mine)) {
                         setState(State.NONE, "Not connected");
                     }
+                    finishLoop(mine);
                     return;
                 }
                 session = current;
@@ -208,6 +249,12 @@ public final class TvConnection {
         return mine == generation && !paused;
     }
 
+    private void finishLoop(int mine) {
+        if (mine == generation) {
+            loopRunning = false;
+        }
+    }
+
     /**
      * Stops retrying for now, keeping the last address.
      *
@@ -218,6 +265,7 @@ public final class TvConnection {
         synchronized (this) {
             paused = true;
             generation++;
+            loopRunning = false;
         }
         Session current = session;
         session = null;
@@ -230,13 +278,13 @@ public final class TvConnection {
     /** Picks the connection back up, if the app had one. */
     public void resume() {
         String host = lastHost;
-        if (host == null) {
+        if (host == null || retrySuppressed) {
             return;
         }
-        if (state == State.READY || state == State.CONNECTING) {
+        if (state == State.READY || state == State.CONNECTING || loopRunning) {
             return;
         }
-        connect(host);
+        requestConnect(host);
     }
 
     /**
@@ -248,6 +296,8 @@ public final class TvConnection {
     public void stopForPowerOff(String message) {
         synchronized (this) {
             generation++;
+            loopRunning = false;
+            retrySuppressed = true;
         }
         Session current = session;
         session = null;
@@ -359,6 +409,24 @@ public final class TvConnection {
         setState(State.NONE, reason);
         if (lost != null) {
             lost.close();
+        }
+    }
+
+    /** Sends one typed piece to the TV's text field, as it is typed. */
+    public SendResult typeText(String text) {
+        Session current = session;
+        if (current == null) {
+            return SendResult.NOT_CONNECTED;
+        }
+        if (state != State.READY) {
+            return SendResult.CONNECTING;
+        }
+        try {
+            current.typeText(text);
+            return SendResult.SENT;
+        } catch (IOException e) {
+            ProtocolLog.add("type failed: " + e);
+            return SendResult.NOT_CONNECTED;
         }
     }
 

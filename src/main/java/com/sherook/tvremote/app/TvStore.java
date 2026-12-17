@@ -35,18 +35,26 @@ public final class TvStore {
         public final String name;
         /** SHA-256 of the TV's certificate: the durable identity of this set. May be empty. */
         public final String fingerprint;
-        /** Wi-Fi MAC from the TV's certificate, used for Wake on LAN. Empty unless it is a MAC. */
+        /** Wi-Fi MAC, used for Wake on LAN. Empty unless it is really a MAC. */
         public final String mac;
+        /** Where that MAC came from: "certificate", "network" (ARP) or "typed". */
+        public final String macSource;
 
         public Device(String host, String name, String fingerprint) {
             this(host, name, fingerprint, "");
         }
 
         public Device(String host, String name, String fingerprint, String mac) {
+            this(host, name, fingerprint, mac, "");
+        }
+
+        public Device(String host, String name, String fingerprint, String mac, String macSource) {
             this.host = host;
             this.name = name;
             this.fingerprint = fingerprint == null ? "" : fingerprint;
-            this.mac = com.sherook.tvremote.net.ServerCertInfo.looksLikeMac(mac) ? mac : "";
+            boolean real = com.sherook.tvremote.net.ServerCertInfo.looksLikeMac(mac);
+            this.mac = real ? mac : "";
+            this.macSource = real && macSource != null ? macSource : "";
         }
 
         /** True when this entry knows which set it belongs to, not only where it was. */
@@ -55,12 +63,17 @@ public final class TvStore {
         }
 
         public Device withMac(String newMac) {
-            return new Device(host, name, fingerprint, newMac);
+            return new Device(host, name, fingerprint, newMac, macSource);
+        }
+
+        /** The same entry with a MAC and a note of where it came from. */
+        public Device withMac(String newMac, String source) {
+            return new Device(host, name, fingerprint, newMac, source);
         }
 
         String encode() {
             return escape(host) + "|" + escape(name) + "|" + escape(fingerprint) + "|"
-                    + escape(mac);
+                    + escape(mac) + "|" + escape(macSource);
         }
 
         static Device decode(String line) {
@@ -72,6 +85,7 @@ public final class TvStore {
             if (parts.length < 4) {
                 return null;
             }
+            String source = parts.length >= 5 ? unescape(parts[4]) : "";
             String host = unescape(parts[0]);
             String name = unescape(parts[1]);
             String fingerprint = unescape(parts[2]);
@@ -84,9 +98,9 @@ public final class TvStore {
                 if (name.length() == 0 && fourth.length() > 0) {
                     name = fourth;
                 }
-                return new Device(host, name, fingerprint, "");
+                return new Device(host, name, fingerprint, "", "");
             }
-            return new Device(host, name, fingerprint, fourth);
+            return new Device(host, name, fingerprint, fourth, source);
         }
 
         private static String escape(String value) {

@@ -14,6 +14,7 @@ import com.sherook.tvremote.ui.Theme;
  * apart.
  */
 public final class Appearance {
+    private static final String KEY_POINTER_SENSITIVITY = "pointer_sensitivity";
     private static final String PREFS = "tvremote";
     private static final String KEY_THEME = "appearance_theme";
     private static final String KEY_FONT = "appearance_font";
@@ -46,6 +47,7 @@ public final class Appearance {
     private static boolean voiceAuto = false;
     private static boolean wakeOnLan = true;
     private static boolean wakeOnLaunch = false;
+    private static float pointerSensitivity = PointerSpeed.DEFAULT;
     private static int revision;
 
     private Appearance() {
@@ -70,6 +72,8 @@ public final class Appearance {
         map.put("type_on_tv", String.valueOf(prefs.getBoolean("type_on_tv", true)));
         map.put("keyboard_auto", String.valueOf(prefs.getBoolean("keyboard_auto", true)));
         map.put("voice_auto", String.valueOf(prefs.getBoolean("voice_auto", false)));
+        pointerSensitivity = Math.max(PointerSpeed.MIN, Math.min(PointerSpeed.MAX,
+                prefs.getFloat(KEY_POINTER_SENSITIVITY, PointerSpeed.DEFAULT)));
         map.put("wake_on_lan", String.valueOf(prefs.getBoolean("wake_on_lan", true)));
         map.put("wake_on_launch", String.valueOf(prefs.getBoolean("wake_on_launch", false)));
         apply(SettingsSnapshot.fromMap(map));
@@ -150,6 +154,18 @@ public final class Appearance {
 
     public static boolean wakeOnLan() {
         return wakeOnLan;
+    }
+
+    /** How much a finger drag is multiplied before it becomes D-pad steps. */
+    public static float pointerSensitivity() {
+        return pointerSensitivity;
+    }
+
+    public static void setPointerSensitivity(android.content.Context context, float value) {
+        pointerSensitivity = Math.max(PointerSpeed.MIN, Math.min(PointerSpeed.MAX, value));
+        revision++;
+        context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().putFloat(KEY_POINTER_SENSITIVITY, pointerSensitivity).apply();
     }
 
     public static boolean wakeOnLaunch() {

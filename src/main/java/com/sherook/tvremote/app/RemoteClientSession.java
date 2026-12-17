@@ -49,6 +49,11 @@ public final class RemoteClientSession implements TvConnection.Session {
     }
 
     @Override
+    public void typeText(String text) throws IOException {
+        client.typeCharacter(text);
+    }
+
+    @Override
     public boolean imeAvailable() {
         return client.supportsIme();
     }

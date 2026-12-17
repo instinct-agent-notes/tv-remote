@@ -8,7 +8,12 @@ import android.graphics.Typeface;
 import android.view.MotionEvent;
 import android.view.View;
 
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+
 import com.sherook.tvremote.app.DpadGeometry;
+import com.sherook.tvremote.app.KeyRepeat;
 import com.sherook.tvremote.proto.KeyCodes;
 
 /**
@@ -33,6 +38,24 @@ final class DpadView extends View {
     private DpadGeometry geometry = DpadGeometry.of(300f);
     private Sink sink;
     private int pressed = DpadGeometry.NONE;
+
+    /** A held arrow keeps moving: one press at once, then accelerating repeats. */
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final KeyRepeat repeat = new KeyRepeat();
+    private int held = DpadGeometry.NONE;
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            if (held == DpadGeometry.NONE || !repeat.isActive()) {
+                return;
+            }
+            long now = SystemClock.uptimeMillis();
+            if (repeat.due(now)) {
+                fire(held);
+            }
+            handler.postDelayed(this, 20);
+        }
+    };
 
     DpadView(Context context) {
         super(context);
@@ -137,29 +160,64 @@ final class DpadView extends View {
                     return false;
                 }
                 invalidate();
+                // Press sends the first move straight away; the repeats come while it is held.
+                fire(pressed);
+                held = pressed;
+                repeat.start(SystemClock.uptimeMillis());
+                handler.removeCallbacks(tick);
+                handler.postDelayed(tick, KeyRepeat.HOLD_MS);
                 return true;
             case MotionEvent.ACTION_MOVE:
                 int now = geometry.hitTest(event.getX(), event.getY(), cx, cy);
                 if (now != pressed) {
                     pressed = now;
                     invalidate();
+                    // Sliding off the arrow ends its repeat; sliding onto another starts it.
+                    stopRepeat();
+                    if (now != DpadGeometry.NONE) {
+                        fire(now);
+                        held = now;
+                        repeat.start(SystemClock.uptimeMillis());
+                        handler.postDelayed(tick, KeyRepeat.HOLD_MS);
+                    }
                 }
                 return true;
             case MotionEvent.ACTION_UP:
-                int hit = geometry.hitTest(event.getX(), event.getY(), cx, cy);
-                int was = pressed;
                 pressed = DpadGeometry.NONE;
                 invalidate();
-                if (hit != DpadGeometry.NONE && hit == was) {
-                    fire(hit);
-                }
+                // The press already went out on the way down; lifting only stops the repeats.
+                stopRepeat();
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 pressed = DpadGeometry.NONE;
                 invalidate();
+                stopRepeat();
                 return true;
             default:
                 return super.onTouchEvent(event);
+        }
+    }
+
+    /** Ends a hold with no trailing repeat. */
+    private void stopRepeat() {
+        held = DpadGeometry.NONE;
+        repeat.release();
+        handler.removeCallbacks(tick);
+    }
+
+    /** Losing the window or the screen must not leave a repeat running. */
+    @Override
+    protected void onDetachedFromWindow() {
+        repeat.cancel();
+        handler.removeCallbacks(tick);
+        super.onDetachedFromWindow();
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (visibility != VISIBLE) {
+            stopRepeat();
         }
     }
 

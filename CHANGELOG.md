@@ -4,6 +4,27 @@ This repository starts at 1.2.0. Earlier builds (1.0.0 to 1.1.12) were shipped a
 the project was developed without version control, so they have no tags, commits or diffs here. Their
 notes are reconstructed from the build reports sent with each one, in [HISTORY.md](HISTORY.md).
 
+## 1.2.3 - versionCode 27
+
+Typing that reaches the TV, a faster touch page, held keys that repeat, and one reconnect supervisor.
+
+- **Typing goes out as you type.** Each character is injected into the TV's text field (field 20,
+  RemoteImeKeyInject) the moment it is typed, with a queue that merges only what arrives faster than
+  the wire can take. The commit button flushes what is owed and then sends Enter so the TV accepts it.
+  The TV's field 20/22 replies are parsed, so the sheet knows whether a field is open and says "open a
+  text field on the TV first" instead of dropping keystrokes.
+- **Touch page speed.** The old touch page threw away movement between steps, so slow drags did
+  nothing. The remainder is kept, one frame can emit several steps, and Settings has a 0.5x to 10x
+  slider (default 3x) showing the value in use.
+- **Held keys repeat.** A press sends one key at once; after 400 ms it repeats at 150, 150, 100, 100,
+  then 70 ms gaps, and stops the instant the finger lifts or the touch is cancelled.
+- **One reconnect supervisor.** A second connect request while a loop is running is now a no-op, so
+  the app can no longer run several loops that each restart the backoff at attempt one. A power-off
+  stop blocks automatic reconnects until the user asks again.
+- **Wake test.** Settings > Power on now shows the MAC and where it came from, where the packet goes,
+  and the time of the last attempt, plus what the app cannot control.
+- Not yet in this build: the in-app changelog and "how it works" screens, and the subnet ARP scan.
+
 ## 1.2.2 - versionCode 26
 
 The crash on the pairing screen, and a TV that stops answering.

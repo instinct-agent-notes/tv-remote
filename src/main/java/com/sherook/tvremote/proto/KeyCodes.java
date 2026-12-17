@@ -10,6 +10,8 @@ public final class KeyCodes {
     public static final int DPAD_LEFT = 21;
     public static final int DPAD_RIGHT = 22;
     public static final int DPAD_CENTER = 23;
+    /** KEYCODE_ENTER: commits a text field on the TV. */
+    public static final int ENTER = 66;
     public static final int VOLUME_UP = 24;
     public static final int VOLUME_DOWN = 25;
     public static final int POWER = 26;
@@ -48,6 +50,7 @@ public final class KeyCodes {
             case DPAD_LEFT: return "DPAD_LEFT";
             case DPAD_RIGHT: return "DPAD_RIGHT";
             case DPAD_CENTER: return "DPAD_CENTER";
+            case ENTER: return "ENTER";
             case VOLUME_UP: return "VOLUME_UP";
             case VOLUME_DOWN: return "VOLUME_DOWN";
             case POWER: return "POWER";

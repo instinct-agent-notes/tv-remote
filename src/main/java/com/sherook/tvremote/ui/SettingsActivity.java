@@ -121,6 +121,64 @@ public class SettingsActivity extends Activity {
         return header;
     }
 
+    /**
+     * The touch page's speed: a multiplier on the finger's movement, 0.5x to 10x.
+     *
+     * <p>The old touch page threw movement away between steps, so slow drags did nothing and every
+     * drag felt slow. This is the control for it, and it shows the number it is using.
+     */
+    private View pointerSpeedRow() {
+        LinearLayout holder = new LinearLayout(this);
+        holder.setOrientation(LinearLayout.VERTICAL);
+        holder.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 6));
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("Touch page speed");
+        title.setTextColor(Ui.TEXT);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        Ui.applyFont(title);
+        titleRow.addView(title, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView value = new TextView(this);
+        value.setText(String.format(java.util.Locale.US, "%.1fx",
+                com.sherook.tvremote.app.Appearance.pointerSensitivity()));
+        value.setTextColor(Ui.ACCENT);
+        value.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        titleRow.addView(value);
+        holder.addView(titleRow);
+
+        android.widget.SeekBar bar = new android.widget.SeekBar(this);
+        // 0.5x to 10x in half steps: 19 positions.
+        bar.setMax(19);
+        bar.setProgress(Math.round((com.sherook.tvremote.app.Appearance.pointerSensitivity()
+                - com.sherook.tvremote.app.PointerSpeed.MIN) * 2f));
+        bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(android.widget.SeekBar seekBar, int progress,
+                    boolean fromUser) {
+                float speed = com.sherook.tvremote.app.PointerSpeed.MIN + progress / 2f;
+                value.setText(String.format(java.util.Locale.US, "%.1fx", speed));
+                if (fromUser) {
+                    com.sherook.tvremote.app.Appearance.setPointerSensitivity(
+                            SettingsActivity.this, speed);
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(android.widget.SeekBar seekBar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(android.widget.SeekBar seekBar) {
+            }
+        });
+        holder.addView(bar);
+        return holder;
+    }
+
     private LinearLayout card() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -610,6 +668,9 @@ public class SettingsActivity extends Activity {
                 }));
         card.addView(divider());
 
+        card.addView(pointerSpeedRow());
+        card.addView(divider());
+
         card.addView(switchRow("Open the keyboard automatically",
                 Appearance.keyboardOpensAutomatically(), new View.OnClickListener() {
                     @Override
@@ -720,6 +781,8 @@ public class SettingsActivity extends Activity {
             card.addView(note);
         }
         card.addView(divider());
+        card.addView(wakeTestRow(last));
+        card.addView(divider());
 
         card.addView(switchRow("Wake when the app opens", Appearance.wakeOnLaunch(),
                 new View.OnClickListener() {
@@ -731,6 +794,69 @@ public class SettingsActivity extends Activity {
                     }
                 }));
         return card;
+    }
+
+    /**
+     * What a wake attempt will actually do, and what the last one did.
+     *
+     * <p>Wake on LAN has too many silent failure modes to leave as a guess: this says which MAC is
+     * used and where it came from, where the packet goes, and when the last one was sent.
+     */
+    private View wakeTestRow(TvStore.Device last) {
+        LinearLayout holder = new LinearLayout(this);
+        holder.setOrientation(LinearLayout.VERTICAL);
+        holder.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 12));
+
+        TextView title = new TextView(this);
+        title.setText("Wake test");
+        title.setTextColor(Ui.TEXT);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
+        holder.addView(title);
+
+        String mac = last == null || last.mac.length() == 0 ? "none" : last.mac;
+        String source = last == null || last.macSource.length() == 0
+                ? "" : " (" + sourceLabel(last.macSource) + ")";
+        holder.addView(note("MAC: " + mac + source));
+        holder.addView(note("Sends to: the subnet broadcast and 255.255.255.255, ports 9 and 7"));
+
+        String lastAttempt = getSharedPreferences("tvremote", MODE_PRIVATE)
+                .getString("last_wake", null);
+        holder.addView(note(lastAttempt == null
+                ? "Last attempt: none yet"
+                : "Last attempt: " + lastAttempt));
+
+        if (last == null || last.mac.length() == 0) {
+            holder.addView(note("No MAC to send to, so a wake cannot work yet. The app reads it "
+                    + "from the network while the TV is on; you can also type it above."));
+        } else {
+            holder.addView(note("If a packet goes out and the TV stays off, its wake-on-LAN "
+                    + "setting is off, or the network drops broadcasts between Wi-Fi clients. "
+                    + "The app cannot control either."));
+        }
+        return holder;
+    }
+
+    private String sourceLabel(String source) {
+        if ("network".equals(source)) {
+            return "read from the network";
+        }
+        if ("typed".equals(source)) {
+            return "typed here";
+        }
+        if ("certificate".equals(source)) {
+            return "from the TV's certificate";
+        }
+        return "source unknown";
+    }
+
+    private TextView note(String text) {
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextColor(Ui.TEXT_DIM);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        view.setPadding(0, Ui.dp(this, 4), 0, 0);
+        return view;
     }
 
     /** The MAC is normally saved at pairing; this is the way to fix it when it is not. */
@@ -761,7 +887,7 @@ public class SettingsActivity extends Activity {
                             toast("Pair a TV first");
                             return;
                         }
-                        store.remember(last.withMac(WakeOnLan.formatMac(parsed)));
+                        store.remember(last.withMac(WakeOnLan.formatMac(parsed), "typed"));
                         apply();
                     }
                 })

@@ -19,6 +19,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.sherook.tvremote.R;
+import com.sherook.tvremote.app.CrashLog;
 
 /**
  * The "Type to the TV" sheet.
@@ -31,6 +32,12 @@ final class TextSheet {
     interface Host {
         /** Sends the whole field to the TV; false when there is nothing to send it over. */
         boolean sendText(String text);
+
+        /** Sends one typed piece to the TV's field, as the character is typed. */
+        boolean typeText(String text);
+
+        /** Commits the field on the TV, the way Enter does. */
+        boolean sendEnter();
 
         void startVoice();
 
@@ -48,6 +55,9 @@ final class TextSheet {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private Runnable pending;
     private String lastSent = "";
+    /** Every character goes out as it is typed; only a busy socket may merge them. */
+    private final com.sherook.tvremote.app.TypeQueue queue =
+            new com.sherook.tvremote.app.TypeQueue();
     private boolean fieldReady;
     private String label;
 
@@ -203,7 +213,7 @@ final class TextSheet {
 
             @Override
             public void afterTextChanged(Editable s) {
-                schedule();
+                onTyped(s.toString());
             }
         });
 
@@ -263,6 +273,54 @@ final class TextSheet {
         }
     }
 
+    /**
+     * Sends what was just typed, immediately.
+     *
+     * <p>Adding characters goes out as field 20 injections, one keystroke at a time, so text appears
+     * on the TV while he types. Deleting or editing in the middle cannot be expressed as an injected
+     * key, so that resyncs the whole field instead.
+     */
+    private void onTyped(String text) {
+        if (!fieldReady) {
+            // Nothing on the TV to type into: keep the text here and say why.
+            lastSent = "";
+            return;
+        }
+        if (text.length() > lastSent.length() && text.startsWith(lastSent)) {
+            String added = text.substring(lastSent.length());
+            lastSent = text;
+            String send = queue.enqueue(added);
+            if (send != null) {
+                sendNow(send);
+            }
+            return;
+        }
+        lastSent = text;
+        queue.reset();
+        host.sendText(text);
+    }
+
+    /** Sends one typed piece now; anything that piled up behind it goes next. */
+    private void sendNow(String text) {
+        final String value = text;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                boolean ok = host.typeText(value);
+                String next = queue.sent();
+                while (next != null) {
+                    if (!host.typeText(next)) {
+                        break;
+                    }
+                    next = queue.sent();
+                }
+                if (!ok) {
+                    CrashLog.log("typing did not reach the TV");
+                }
+            }
+        }, "tv-type").start();
+    }
+
     private void schedule() {
         cancelPending();
         if (!fieldReady) {
@@ -284,14 +342,27 @@ final class TextSheet {
         handler.postDelayed(pending, DEBOUNCE_MS);
     }
 
+    /**
+     * The commit button: everything still owed goes out, then Enter, so the TV accepts the text.
+     */
     private void flush() {
         cancelPending();
         if (!fieldReady) {
+            status.setText("Open a text field on the TV first, then type here");
             return;
         }
+        String owed = queue.flush();
+        if (owed != null) {
+            host.typeText(owed);
+            queue.sent();
+        }
         String text = field.getText().toString();
-        if (!text.equals(lastSent) && host.sendText(text)) {
+        if (!text.equals(lastSent)) {
+            host.sendText(text);
             lastSent = text;
+        }
+        if (!host.sendEnter()) {
+            status.setText("The TV did not take the text: no connection");
         }
     }
 

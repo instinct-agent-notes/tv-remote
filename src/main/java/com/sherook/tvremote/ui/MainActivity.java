@@ -109,7 +109,7 @@ public class MainActivity extends Activity implements TvConnection.Listener {
             if (last.name != null && last.name.length() > 0 && deviceLabel != null) {
                 deviceLabel.setText(last.name);
             }
-            connection.connect(last.host);
+            connection.requestConnect(last.host);
             // The router may have given the TV a new address since the last launch; look for it
             // instead of pinning the address it had when it was paired.
             refreshHost();
@@ -739,6 +739,17 @@ public class MainActivity extends Activity implements TvConnection.Listener {
             }
 
             @Override
+            public boolean typeText(String text) {
+                return connection.typeText(text) == TvConnection.SendResult.SENT;
+            }
+
+            @Override
+            public boolean sendEnter() {
+                // Enter commits the text on the TV, the same as the keyboard's Enter key.
+                return connection.send(KeyCodes.ENTER) == TvConnection.SendResult.SENT;
+            }
+
+            @Override
             public void startVoice() {
                 startVoice();
             }
@@ -829,6 +840,7 @@ public class MainActivity extends Activity implements TvConnection.Listener {
             connectedDot.setBackground(Ui.circle(StatusColor.TRYING));
         }
         CrashLog.log("wake " + WakeOnLan.formatMac(mac) + " via " + broadcast);
+        recordWakeAttempt(WakeOnLan.formatMac(mac), broadcast, phone == null ? "" : phone[0]);
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -844,7 +856,7 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                         break;
                     }
                     if (attempt % 3 == 0) {
-                        connection.connect(device.host);
+                        connection.requestConnect(device.host);
                     }
                 }
                 runOnUiThread(new Runnable() {
@@ -861,6 +873,24 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                 });
             }
         }, "wake-on-lan").start();
+    }
+
+    /**
+     * Keeps the last wake attempt where the settings screen can show it.
+     *
+     * <p>Without this, "the TV did not wake" is a guess. With it, the screen can say which packet
+     * went where and when.
+     */
+    private void recordWakeAttempt(String mac, String broadcast, String phoneAddress) {
+        String stamp = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+                .format(new java.util.Date());
+        getSharedPreferences("tvremote", MODE_PRIVATE).edit()
+                .putString("last_wake", stamp + "  sent to " + (broadcast == null
+                        ? "255.255.255.255" : broadcast + " and 255.255.255.255")
+                        + " ports 9 and 7, from " + (phoneAddress.length() == 0
+                        ? "no address" : phoneAddress))
+                .putString("last_wake_mac", mac)
+                .apply();
     }
 
     /** The phone's IPv4 address and prefix length, or null when there is no Wi-Fi/Ethernet. */
@@ -1064,7 +1094,7 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                             deviceLabel.setText(known.name);
                         }
                         if (connection.state() != TvConnection.State.READY) {
-                            connection.connect(found.host);
+                            connection.requestConnect(found.host);
                         }
                         toast("The TV is at " + found.host + " now");
                     }
@@ -1149,6 +1179,7 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                                         && deviceLabel != null) {
                                     deviceLabel.setText(device.name);
                                 }
+                                // A deliberate pick clears a power-off stop and starts one loop.
                                 connection.connect(device.host);
                             }
                         })
@@ -1208,7 +1239,7 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                 if (mac == null || mac.equals(device.mac)) {
                     return;
                 }
-                store.remember(device.withMac(mac));
+                store.remember(device.withMac(mac, "network"));
                 CrashLog.log("learned the TV MAC from the network: " + mac);
             }
         }, "tv-mac").start();
