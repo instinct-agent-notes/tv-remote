@@ -1,0 +1,1036 @@
+package com.sherook.tvremote.ui;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
+import android.content.Intent;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.os.Bundle;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import com.sherook.tvremote.R;
+import com.sherook.tvremote.app.CrashLog;
+import com.sherook.tvremote.app.StatusColor;
+import com.sherook.tvremote.app.WakeOnLan;
+import com.sherook.tvremote.app.TvConnection;
+import com.sherook.tvremote.app.TvRemoteApp;
+import com.sherook.tvremote.app.TvStore;
+import com.sherook.tvremote.proto.KeyCodes;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The single remote screen.
+ *
+ * <p>Connection state comes from {@link TvConnection} only: the status line reads its state and every
+ * button gets its answer from the same object, so the two cannot disagree.
+ */
+public class MainActivity extends Activity implements TvConnection.Listener {
+    private static final int REQUEST_PAIR = 1;
+
+    private TvStore store;
+    private TvConnection connection;
+
+    private TextView deviceLabel;
+    private TextView statusLabel;
+    private TextView volumeLevelLabel;
+    private ImageButton volumeUpIcon;
+    private ImageButton volumeDownIcon;
+    private View connectedDot;
+    private FrameLayout pager;
+    private View pageDpad;
+    private View pageTouch;
+    private LinearLayout dots;
+    private VolumeFillView volumeFill;
+    private TextView volumeLabel;
+    private View[] dotViews;
+    private int page;
+    private TextView offlineBanner;
+    private ConnectivityManager connectivity;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private boolean online = true;
+    private TextSheet textSheet;
+    private boolean textFieldReady;
+    private String textFieldLabel;
+    private boolean waking;
+    private static final int REQUEST_SPEECH = 2;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        Ui.refresh(this);
+        store = new TvStore(this);
+        connection = ((TvRemoteApp) getApplication()).connection();
+        if (connection == null) {
+            Toast.makeText(this, "The app could not start its connection", Toast.LENGTH_LONG).show();
+            finish();
+            return;
+        }
+        watchConnectivity();
+        render();
+        connection.setListener(this);
+        CrashLog.log("main screen ready");
+
+        if (CrashLog.lastReport(this) != null) {
+            startActivity(new Intent(this, CrashActivity.class));
+        }
+        // The remote is always the launch screen. A remembered TV reconnects by itself; with no TV
+        // the screen still opens, and pairing is something he starts from the name in the top bar.
+        TvStore.Device last = store.lastDevice();
+        if (last != null) {
+            if (last.name != null && last.name.length() > 0 && deviceLabel != null) {
+                deviceLabel.setText(last.name);
+            }
+            connection.connect(last.host);
+            if (com.sherook.tvremote.app.Appearance.wakeOnLaunch()) {
+                final TvStore.Device device = last;
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                        new Runnable() {
+                            @Override
+                            public void run() {
+                                if (!isFinishing() && connection.state() != TvConnection.State.READY) {
+                                    wake(device, false);
+                                }
+                            }
+                        }, 3000);
+            }
+        } else if (statusLabel != null) {
+            statusLabel.setText("No TV paired. Tap the name above to pair.");
+        }
+    }
+
+    // ---------------------------------------------------------------- layout
+
+    /**
+     * Draws the remote from {@link LayoutSpec}, one section at a time.
+     *
+     * <p>The screen is never assembled by hand from a chain of ifs: the section list is the same
+     * one the tests check, so hiding a row can only ever remove that row.
+     */
+    private void buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Ui.BACKGROUND);
+        Ui.applySurfacePadding(root, 14, 10);
+
+        for (String section : com.sherook.tvremote.app.LayoutSpec.sections(
+                com.sherook.tvremote.app.Appearance.snapshot())) {
+            if (com.sherook.tvremote.app.LayoutSpec.TOP_BAR.equals(section)) {
+                root.addView(topBar());
+            } else if (com.sherook.tvremote.app.LayoutSpec.MEDIA_ROW.equals(section)) {
+                root.addView(mediaRow());
+            } else if (com.sherook.tvremote.app.LayoutSpec.PAGER.equals(section)) {
+                root.addView(pager(), new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            } else if (com.sherook.tvremote.app.LayoutSpec.PAGE_DOTS.equals(section)) {
+                root.addView(pageDots());
+            } else if (com.sherook.tvremote.app.LayoutSpec.STATUS.equals(section)) {
+                root.addView(statusView());
+            } else if (com.sherook.tvremote.app.LayoutSpec.BOTTOM.equals(section)) {
+                root.addView(bottomRow());
+            }
+        }
+        FrameLayout shell = new FrameLayout(this);
+        shell.setBackgroundColor(Ui.BACKGROUND);
+        shell.addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // The banner is pinned over the screen, not inserted into it: turning connectivity on and
+        // off must never move a control under his thumb.
+        offlineBanner = new TextView(this);
+        offlineBanner.setText("No internet connection. Check the TV is on the same Wi-Fi.");
+        offlineBanner.setTextColor(0xFFFFFFFF);
+        offlineBanner.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        offlineBanner.setGravity(Gravity.CENTER);
+        offlineBanner.setSingleLine(true);
+        offlineBanner.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        offlineBanner.setBackgroundColor(0xFFD32F2F);
+        offlineBanner.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
+        offlineBanner.setVisibility(View.GONE);
+        // A fixed 22dp strip over the very top: it never takes layout space, so nothing below it
+        // moves when connectivity comes and goes.
+        shell.addView(offlineBanner, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 22), Gravity.TOP));
+        // The strip is pinned to the top of the window, so it has to clear the status bar itself.
+        shell.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public android.view.WindowInsets onApplyWindowInsets(View view,
+                    android.view.WindowInsets insets) {
+                ViewGroup.LayoutParams params = offlineBanner.getLayoutParams();
+                if (params instanceof FrameLayout.LayoutParams) {
+                    ((FrameLayout.LayoutParams) params).topMargin =
+                            insets.getSystemWindowInsetTop();
+                    offlineBanner.setLayoutParams(params);
+                }
+                return insets;
+            }
+        });
+
+        setContentView(shell);
+        updateBanner();
+        if (page != 0) {
+            setPage(page);
+        }
+    }
+
+    // ---------------------------------------------------------------- connectivity
+
+    private void watchConnectivity() {
+        connectivity = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        online = isOnline();
+        if (connectivity == null) {
+            return;
+        }
+        networkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onAvailable(Network network) {
+                setOnline(true);
+            }
+
+            @Override
+            public void onLost(Network network) {
+                setOnline(isOnline());
+            }
+
+            @Override
+            public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                setOnline(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET));
+            }
+        };
+        try {
+            NetworkRequest request = new NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build();
+            connectivity.registerNetworkCallback(request, networkCallback);
+        } catch (Throwable t) {
+            CrashLog.log("connectivity watch failed: " + t);
+        }
+    }
+
+    private boolean isOnline() {
+        if (connectivity == null) {
+            return true;
+        }
+        try {
+            Network active = connectivity.getActiveNetwork();
+            if (active == null) {
+                return false;
+            }
+            NetworkCapabilities caps = connectivity.getNetworkCapabilities(active);
+            return caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    private void setOnline(final boolean nowOnline) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                online = nowOnline;
+                updateBanner();
+            }
+        });
+    }
+
+    private void updateBanner() {
+        if (offlineBanner != null) {
+            offlineBanner.setVisibility(online ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    /**
+     * Rebuilds the whole screen in place.
+     *
+     * <p>Changing a setting used to recreate the activity, which tore the TV session down and built
+     * a second one on top of it. Rebuilding the content keeps one activity and one session, and it
+     * works the same whatever the section list says.
+     */
+    private void render() {
+        page = 0;
+        volumeFill = null;
+        volumeLabel = null;
+        volumeLevelLabel = null;
+        dotViews = null;
+        dots = null;
+        pager = null;
+        pageDpad = null;
+        pageTouch = null;
+        statusLabel = null;
+        deviceLabel = null;
+        connectedDot = null;
+        buildUi();
+        if (statusLabel != null) {
+            Ui.applyFont(statusLabel);
+            statusLabel.setText(connection.statusText());
+        }
+        if (connectedDot != null) {
+            connectedDot.setBackground(Ui.circle(StatusColor.forState(connection.state())));
+        }
+        builtRevision = com.sherook.tvremote.app.Appearance.revision();
+    }
+
+    private View statusView() {
+        statusLabel = new TextView(this);
+        statusLabel.setTextColor(Ui.TEXT_DIM);
+        statusLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        statusLabel.setGravity(Gravity.CENTER);
+        statusLabel.setSingleLine(true);
+        Ui.applyFont(statusLabel);
+        statusLabel.setText(connection.statusText());
+        statusLabel.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 22)));
+        return statusLabel;
+    }
+
+    private View topBar() {
+        FrameLayout bar = new FrameLayout(this);
+        bar.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 56)));
+
+        ImageButton power = Ui.iconButton(this, R.drawable.ic_power, 44, Ui.SURFACE_RAISED, Ui.ACCENT);
+        power.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                powerPressed();
+            }
+        });
+        bar.addView(power, new FrameLayout.LayoutParams(
+                Ui.dp(this, 44), Ui.dp(this, 44), Gravity.START | Gravity.CENTER_VERTICAL));
+
+        LinearLayout centre = new LinearLayout(this);
+        centre.setOrientation(LinearLayout.HORIZONTAL);
+        centre.setGravity(Gravity.CENTER_VERTICAL);
+        deviceLabel = new TextView(this);
+        TvStore.Device remembered = store.lastDevice();
+        deviceLabel.setText(remembered != null && remembered.name != null
+                && remembered.name.length() > 0 ? remembered.name : "No TV paired");
+        deviceLabel.setTextColor(Ui.TEXT);
+        deviceLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        Ui.applyFontBold(deviceLabel);
+        centre.addView(deviceLabel);
+
+        android.widget.ImageView picker = new android.widget.ImageView(this);
+        picker.setImageResource(R.drawable.ic_chevron_down);
+        picker.setColorFilter(Ui.TEXT_DIM);
+        LinearLayout.LayoutParams pickerParams = new LinearLayout.LayoutParams(
+                Ui.dp(this, 16), Ui.dp(this, 16));
+        pickerParams.leftMargin = Ui.dp(this, 6);
+        centre.addView(picker, pickerParams);
+        connectedDot = new View(this);
+        LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(
+                Ui.dp(this, 8), Ui.dp(this, 8));
+        dotParams.leftMargin = Ui.dp(this, 8);
+        connectedDot.setBackground(Ui.circle(StatusColor.forState(connection.state())));
+        centre.addView(connectedDot, dotParams);
+        centre.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showDeviceChooser();
+            }
+        });
+        centre.setBackground(Ui.rounded(0x00000000, 18, this));
+        centre.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 6));
+        bar.addView(centre, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER));
+
+        ImageButton settings = Ui.iconButton(this, R.drawable.ic_gear, 44, 0, Ui.TEXT_DIM);
+        settings.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, SettingsActivity.class));
+            }
+        });
+        bar.addView(settings, new FrameLayout.LayoutParams(
+                Ui.dp(this, 44), Ui.dp(this, 44), Gravity.END | Gravity.CENTER_VERTICAL));
+        return bar;
+    }
+
+    private View mediaRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        row.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Ui.dp(this, com.sherook.tvremote.app.LayoutSpec.mediaRowHeightDp(
+                        screenWidthDp(), com.sherook.tvremote.app.Appearance.snapshot()))));
+        row.addView(mediaButton(R.drawable.ic_prev, KeyCodes.MEDIA_PREVIOUS, false));
+        row.addView(mediaButton(R.drawable.ic_rewind, KeyCodes.MEDIA_REWIND, false));
+        row.addView(mediaButton(R.drawable.ic_play, KeyCodes.MEDIA_PLAY_PAUSE, true));
+        row.addView(mediaButton(R.drawable.ic_forward, KeyCodes.MEDIA_FAST_FORWARD, false));
+        row.addView(mediaButton(R.drawable.ic_next, KeyCodes.MEDIA_NEXT, false));
+        return row;
+    }
+
+    private View mediaButton(int icon, final int keyCode, boolean accent) {
+        int size = com.sherook.tvremote.app.LayoutSpec.mediaButtonDp(screenWidthDp(),
+                com.sherook.tvremote.app.Appearance.snapshot());
+        ImageButton button = Ui.iconButton(this, icon, size, accent ? Ui.ACCENT : Ui.SURFACE,
+                accent ? Ui.ON_ACCENT : Ui.TEXT);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                Ui.dp(this, size), Ui.dp(this, size));
+        params.leftMargin = Ui.dp(this, 5);
+        params.rightMargin = Ui.dp(this, 5);
+        button.setLayoutParams(params);
+        button.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sendKey(keyCode);
+            }
+        });
+        return button;
+    }
+
+    private View pager() {
+        pager = new FrameLayout(this);
+        pageDpad = dpadPage();
+        pageTouch = touchPage();
+        pager.addView(pageDpad);
+        pager.addView(pageTouch);
+        pageTouch.setVisibility(View.GONE);
+        return pager;
+    }
+
+    private void setPage(int index) {
+        page = index == 0 ? 0 : 1;
+        pageDpad.setVisibility(page == 0 ? View.VISIBLE : View.GONE);
+        pageTouch.setVisibility(page == 1 ? View.VISIBLE : View.GONE);
+        if (dotViews != null) {
+            for (int i = 0; i < dotViews.length; i++) {
+                dotViews[i].setBackground(Ui.circle(
+                        i == page ? Ui.ACCENT : Ui.BORDER));
+            }
+        }
+    }
+
+    private View dpadPage() {
+        FrameLayout holder = new FrameLayout(this);
+        DpadView pad = new DpadView(this);
+        pad.setSink(new DpadView.Sink() {
+            @Override
+            public void onKey(int keyCode) {
+                sendKey(keyCode);
+            }
+        });
+        int size = Ui.dp(this, ringSizeDp());
+        holder.addView(pad, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
+        return holder;
+    }
+
+    /**
+     * The ring fills the space the rest of the screen leaves. On a tall phone that is 340dp; on a
+     * short one it shrinks so nothing collides.
+     */
+    private int ringSizeDp() {
+        int heightDp = getResources().getConfiguration().screenHeightDp;
+        com.sherook.tvremote.app.SettingsSnapshot snapshot =
+                com.sherook.tvremote.app.Appearance.snapshot();
+        int width = screenWidthDp();
+        int fixed = 56 + 22 + Ui.dp(this, 0) + 24;   // top bar, status line, outer padding
+        fixed += com.sherook.tvremote.app.LayoutSpec.bottomRowHeightDp(width, snapshot);
+        if (snapshot.mediaRow) {
+            fixed += com.sherook.tvremote.app.LayoutSpec.mediaRowHeightDp(width, snapshot);
+        }
+        if (snapshot.pageDots) {
+            fixed += 40;
+        }
+        int available = heightDp - fixed;
+        // The disc may never touch the screen edge: leave a real gap on both sides.
+        int byWidth = width - 2 * com.sherook.tvremote.app.LayoutSpec.SIDE_PADDING_DP - 16;
+        return Math.max(170, Math.min(340, Math.min(available, byWidth)));
+    }
+
+    private int screenWidthDp() {
+        return getResources().getConfiguration().screenWidthDp;
+    }
+
+    private View touchPage() {
+        TouchPadView pad = new TouchPadView(this);
+        pad.setSink(new TouchPadView.Sink() {
+            @Override
+            public void onStep(int direction) {
+                switch (direction) {
+                    case TouchPadView.UP:
+                        sendKey(KeyCodes.DPAD_UP);
+                        break;
+                    case TouchPadView.DOWN:
+                        sendKey(KeyCodes.DPAD_DOWN);
+                        break;
+                    case TouchPadView.LEFT:
+                        sendKey(KeyCodes.DPAD_LEFT);
+                        break;
+                    case TouchPadView.RIGHT:
+                        sendKey(KeyCodes.DPAD_RIGHT);
+                        break;
+                    default:
+                        sendKey(KeyCodes.DPAD_CENTER);
+                        break;
+                }
+            }
+        });
+        FrameLayout holder = new FrameLayout(this);
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        params.topMargin = Ui.dp(this, 12);
+        params.bottomMargin = Ui.dp(this, 12);
+        holder.addView(pad, params);
+        return holder;
+    }
+
+    private View pageDots() {
+        dots = new LinearLayout(this);
+        dots.setOrientation(LinearLayout.HORIZONTAL);
+        dots.setGravity(Gravity.CENTER);
+        dots.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 40)));
+        dotViews = new View[2];
+        for (int i = 0; i < 2; i++) {
+            FrameLayout target = new FrameLayout(this);
+            target.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 32), Ui.dp(this, 32)));
+            View dot = new View(this);
+            dot.setBackground(Ui.circle(i == 0 ? Ui.ACCENT : Ui.BORDER));
+            target.addView(dot, new FrameLayout.LayoutParams(
+                    Ui.dp(this, 7), Ui.dp(this, 7), Gravity.CENTER));
+            final int index = i;
+            target.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    setPage(index);
+                }
+            });
+            dotViews[i] = dot;
+            dots.addView(target);
+        }
+        return dots;
+    }
+
+    private View bottomRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Ui.dp(this, com.sherook.tvremote.app.LayoutSpec.bottomRowHeightDp(
+                        screenWidthDp(), com.sherook.tvremote.app.Appearance.snapshot()))));
+
+        if (com.sherook.tvremote.app.Appearance.showChannelPill()) {
+            row.addView(verticalPill(true));
+        }
+
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams gridParams = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        gridParams.leftMargin = Ui.dp(this, 10);
+        gridParams.rightMargin = Ui.dp(this, 10);
+        grid.setLayoutParams(gridParams);
+        int[] icons = {R.drawable.ic_home, R.drawable.ic_menu, R.drawable.ic_keyboard,
+                R.drawable.ic_back, R.drawable.ic_mic, R.drawable.ic_mute};
+        int[] codes = {KeyCodes.HOME, KeyCodes.MENU, -1, KeyCodes.BACK, -2, KeyCodes.MUTE};
+        int perRow = com.sherook.tvremote.app.LayoutSpec.gridColumns(screenWidthDp(),
+                com.sherook.tvremote.app.Appearance.snapshot());
+        int buttonDp = buttonSizeDp(perRow);
+        for (int start = 0; start < icons.length; start += perRow) {
+            int end = Math.min(icons.length, start + perRow);
+            grid.addView(gridRow(icons, codes, start, end, buttonDp));
+        }
+        row.addView(grid);
+
+        if (com.sherook.tvremote.app.Appearance.showVolumePill()) {
+            row.addView(verticalPill(false));
+        }
+        return row;
+    }
+
+    /** Keeps every button tappable at the densest layout: never below 38dp. */
+    private int buttonSizeDp(int perRow) {
+        return com.sherook.tvremote.app.LayoutSpec.gridButtonDp(
+                getResources().getConfiguration().screenWidthDp,
+                com.sherook.tvremote.app.Appearance.snapshot());
+    }
+
+    private View gridRow(int[] icons, final int[] keyCodes, int start, int end, int sizeDp) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        for (int i = start; i < end; i++) {
+            final int keyCode = keyCodes[i];
+            ImageButton button = Ui.iconButton(this, icons[i], sizeDp, Ui.SURFACE, Ui.TEXT);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                    Ui.dp(this, sizeDp), Ui.dp(this, sizeDp));
+            params.leftMargin = Ui.dp(this, 4);
+            params.rightMargin = Ui.dp(this, 4);
+            params.topMargin = Ui.dp(this, 5);
+            params.bottomMargin = Ui.dp(this, 5);
+            button.setLayoutParams(params);
+            button.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (keyCode == -1) {
+                        openTextSheet();
+                    } else if (keyCode == -2) {
+                        showMicrophoneNotice();
+                    } else {
+                        sendKey(keyCode);
+                    }
+                }
+            });
+            row.addView(button);
+        }
+        return row;
+    }
+
+    private View verticalPill(boolean channel) {
+        FrameLayout frame = new FrameLayout(this);
+        String size = com.sherook.tvremote.app.Appearance.buttonSize();
+        frame.setLayoutParams(new LinearLayout.LayoutParams(
+                Ui.dp(this, com.sherook.tvremote.app.LayoutSpec.pillWidthDp(size)),
+                Ui.dp(this, com.sherook.tvremote.app.LayoutSpec.pillHeightDp(size))));
+        if (!channel) {
+            volumeFill = new VolumeFillView(this);
+            frame.addView(volumeFill, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            View background = new View(this);
+            background.setBackground(Ui.outlined(Ui.SURFACE, Ui.strokeFor(Ui.SURFACE), 26, this));
+            frame.addView(background, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+
+        // Each half of the pill is the touch target, and the chevron sits centred inside its half.
+        int pillHeight = frame.getLayoutParams().height;
+        ImageButton up = Ui.iconButton(this, R.drawable.ic_chevron_up, 36, 0, Ui.TEXT);
+        ImageButton down = Ui.iconButton(this, R.drawable.ic_chevron_down, 36, 0, Ui.TEXT);
+        if (!channel) {
+            volumeUpIcon = up;
+            volumeDownIcon = down;
+        }
+        frame.addView(pillHalf(up, channel ? "Channel up" : "Volume up",
+                channel ? KeyCodes.CHANNEL_UP : KeyCodes.VOLUME_UP),
+                new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, pillHeight / 2,
+                        Gravity.TOP));
+        frame.addView(pillHalf(down, channel ? "Channel down" : "Volume down",
+                channel ? KeyCodes.CHANNEL_DOWN : KeyCodes.VOLUME_DOWN),
+                new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, pillHeight / 2,
+                        Gravity.BOTTOM));
+
+        LinearLayout middle = new LinearLayout(this);
+        middle.setOrientation(LinearLayout.VERTICAL);
+        middle.setGravity(Gravity.CENTER);
+
+        TextView label = new TextView(this);
+        label.setText(channel ? "CH" : "VOL");
+        label.setShadowLayer(4f, 0f, 1f, 0x66000000);
+        label.setTextColor(channel ? Ui.TEXT_DIM : Ui.TEXT);
+        Ui.applyFont(label);
+        if (!channel) {
+            volumeLabel = label;
+        }
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        label.setGravity(Gravity.CENTER);
+        middle.addView(label);
+
+        if (!channel) {
+            volumeLevelLabel = new TextView(this);
+            volumeLevelLabel.setText("--");
+            volumeLevelLabel.setTextColor(Ui.TEXT);
+            volumeLevelLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            volumeLevelLabel.setGravity(Gravity.CENTER);
+            middle.addView(volumeLevelLabel);
+        }
+        frame.addView(middle, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER));
+        return frame;
+    }
+
+    /** One half of a pill: the whole half responds, the icon is centred inside it. */
+    private View pillHalf(ImageButton icon, String description, final int keyCode) {
+        FrameLayout half = new FrameLayout(this);
+        half.setContentDescription(description);
+        icon.setClickable(false);
+        icon.setFocusable(false);
+        half.addView(icon, new FrameLayout.LayoutParams(
+                Ui.dp(this, 36), Ui.dp(this, 36), Gravity.CENTER));
+        half.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sendKey(keyCode);
+            }
+        });
+        return half;
+    }
+
+    // ---------------------------------------------------------------- text and voice
+
+    @Override
+    public void onTextField(boolean focused, String label) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        textFieldReady = focused;
+        textFieldLabel = label;
+        if (textSheet != null && textSheet.isShowing()) {
+            textSheet.updateState(focused, label);
+        }
+    }
+
+    private void openTextSheet() {
+        if (!connection.imeAvailable()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Keyboard")
+                    .setMessage("This TV does not accept text from the phone. It did not offer the "
+                            + "input method the app needs, so typing has to happen on the TV.")
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
+        }
+        if (textSheet != null && textSheet.isShowing()) {
+            return;
+        }
+        textSheet = new TextSheet(this, new TextSheet.Host() {
+            @Override
+            public boolean sendText(String text) {
+                return connection.sendText(text) == TvConnection.SendResult.SENT;
+            }
+
+            @Override
+            public void startVoice() {
+                startVoice();
+            }
+
+            @Override
+            public void onClosed() {
+                textSheet = null;
+            }
+        }, textFieldReady, textFieldLabel);
+        textSheet.show();
+    }
+
+    /** The phone's speech recognition; the app itself never records audio. */
+    private void startVoice() {
+        try {
+            Intent intent = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say what to type");
+            startActivityForResult(intent, REQUEST_SPEECH);
+        } catch (RuntimeException e) {
+            toast("No speech recognition app on this phone");
+        }
+    }
+
+    // ---------------------------------------------------------------- wake on LAN
+
+    private void powerPressed() {
+        TvStore.Device last = store.lastDevice();
+        boolean unreachable = connection.state() == TvConnection.State.FAILED
+                || connection.state() == TvConnection.State.NONE;
+        if (com.sherook.tvremote.app.Appearance.wakeOnLan() && unreachable && last != null) {
+            wake(last, true);
+            return;
+        }
+        sendKey(KeyCodes.POWER);
+    }
+
+    /**
+     * Wakes the TV, or explains exactly why it cannot.
+     *
+     * <p>Every refusal is spoken: no MAC, a MAC that is not a MAC, or a phone that is not on the
+     * TV's network. Silently sending a packet into the void would look like a broken button.
+     */
+    private void wake(final TvStore.Device device, boolean announce) {
+        byte[] mac = WakeOnLan.parseMac(device.mac);
+        if (mac == null) {
+            if (announce) {
+                new AlertDialog.Builder(this)
+                        .setTitle("No MAC address")
+                        .setMessage("Wake on LAN needs the TV's MAC address. It is normally saved "
+                                + "when you pair; if this TV was paired before 1.2, add it in "
+                                + "Settings > Power on.")
+                        .setPositiveButton("OK", null)
+                        .show();
+            }
+            return;
+        }
+
+        String[] phone = phoneIpv4();
+        if (phone != null && !WakeOnLan.sameSubnet(phone[0], device.host,
+                Integer.parseInt(phone[1]))) {
+            if (announce) {
+                new AlertDialog.Builder(this)
+                        .setTitle("Different network")
+                        .setMessage("The phone is on " + phone[0] + " and the TV is on "
+                                + device.host + ", so a wake packet cannot reach it. Connect the "
+                                + "phone to the same Wi-Fi as the TV.")
+                        .setPositiveButton("OK", null)
+                        .show();
+            }
+            return;
+        }
+
+        String broadcast = phone == null ? null
+                : WakeOnLan.broadcastFor(phone[0], Integer.parseInt(phone[1]));
+        waking = true;
+        if (statusLabel != null) {
+            statusLabel.setText("Waking the TV...");
+        }
+        if (connectedDot != null) {
+            connectedDot.setBackground(Ui.circle(StatusColor.TRYING));
+        }
+        CrashLog.log("wake " + WakeOnLan.formatMac(mac) + " via " + broadcast);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                WakeOnLan.send(mac, broadcast);
+                for (int attempt = 0; attempt < 12; attempt++) {
+                    try {
+                        Thread.sleep(1500);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                    if (connection.state() == TvConnection.State.READY) {
+                        break;
+                    }
+                    if (attempt % 3 == 0) {
+                        connection.connect(device.host);
+                    }
+                }
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        waking = false;
+                        if (statusLabel != null && connection.state() != TvConnection.State.READY) {
+                            statusLabel.setText("The TV did not wake. Check its wake setting and "
+                                    + "that it is on the same Wi-Fi.");
+                        }
+                    }
+                });
+            }
+        }, "wake-on-lan").start();
+    }
+
+    /** The phone's IPv4 address and prefix length, or null when there is no Wi-Fi/Ethernet. */
+    private String[] phoneIpv4() {
+        if (connectivity == null) {
+            return null;
+        }
+        try {
+            Network active = connectivity.getActiveNetwork();
+            if (active == null) {
+                return null;
+            }
+            LinkProperties properties = connectivity.getLinkProperties(active);
+            if (properties == null) {
+                return null;
+            }
+            for (android.net.LinkAddress address : properties.getLinkAddresses()) {
+                java.net.InetAddress ip = address.getAddress();
+                if (ip instanceof java.net.Inet4Address) {
+                    return new String[] {ip.getHostAddress(), String.valueOf(address.getPrefixLength())};
+                }
+            }
+        } catch (Throwable t) {
+            CrashLog.log("no local address: " + t);
+        }
+        return null;
+    }
+
+    private void showKeyboardNotice() {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Keyboard")
+                .setMessage("Typing on the TV uses the protocol's input-method channel, which this version does not switch on yet. It needs a text field focused on the TV to work at all.")
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    private void showMicrophoneNotice() {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Microphone")
+                .setMessage("Voice search is a streamed audio session in the protocol, not a single key. It is not part of this version.")
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    // ---------------------------------------------------------------- actions
+
+    private void sendKey(int keyCode) {
+        TvConnection.SendResult result = connection.send(keyCode);
+        switch (result) {
+            case SENT:
+                break;
+            case CONNECTING:
+                toast("Still connecting to the TV...");
+                break;
+            default:
+                toast(store.lastHost() == null ? "Pair with a TV first" : "Not connected to the TV");
+                break;
+        }
+    }
+
+    /** Toasts sit under the media row, never over the buttons. */
+    private void toast(String message) {
+        Toast toast = Toast.makeText(this, message, Toast.LENGTH_SHORT);
+        toast.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, Ui.dp(this, 92));
+        toast.show();
+    }
+
+    // ---------------------------------------------------------------- connection listener
+
+    @Override
+    public void onStateChanged(TvConnection.State state, String detail) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (statusLabel != null) {
+            Ui.applyFont(statusLabel);
+        statusLabel.setText(connection.statusText());
+        }
+        if (connectedDot != null) {
+            connectedDot.setBackground(Ui.circle(StatusColor.forState(state)));
+        }
+    }
+
+    @Override
+    public void onVolume(int level, int max, boolean muted) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (volumeLevelLabel != null) {
+            volumeLevelLabel.setText(muted ? "M" : String.valueOf(level));
+            volumeLevelLabel.setShadowLayer(4f, 0f, 1f, 0x66000000);
+            Ui.applyFontBold(volumeLevelLabel);
+        }
+        if (volumeFill != null) {
+            volumeFill.setLevel(level, max, muted);
+            boolean covered = volumeFill.coversLabels();
+            if (volumeLabel != null) {
+                volumeLabel.setTextColor(covered ? Ui.ON_ACCENT : Ui.TEXT);
+            }
+            if (volumeLevelLabel != null) {
+                volumeLevelLabel.setTextColor(covered ? Ui.ON_ACCENT : Ui.TEXT);
+            }
+            // Each chevron switches ink only when the liquid has actually reached it.
+            if (volumeUpIcon != null) {
+                volumeUpIcon.setColorFilter(
+                        volumeFill.coversFraction(0.25f) ? Ui.ON_ACCENT : Ui.TEXT);
+            }
+            if (volumeDownIcon != null) {
+                volumeDownIcon.setColorFilter(
+                        volumeFill.coversFraction(0.75f) ? Ui.ON_ACCENT : Ui.TEXT);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- pairing
+
+    /** The TVs he has paired, plus the way to add another one. */
+    private void showDeviceChooser() {
+        final List<TvStore.Device> devices = store.devices();
+        final List<String> labels = new ArrayList<String>();
+        for (TvStore.Device device : devices) {
+            String name = device.name == null || device.name.length() == 0 ? device.host : device.name;
+            labels.add(name + "  (" + device.host + ")");
+        }
+        labels.add("Pair a new TV...");
+
+        new AlertDialog.Builder(this)
+                .setTitle("Your TVs")
+                .setItems(labels.toArray(new String[labels.size()]),
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                if (which >= devices.size()) {
+                                    openPairing();
+                                    return;
+                                }
+                                TvStore.Device device = devices.get(which);
+                                if (device.name != null && device.name.length() > 0
+                                        && deviceLabel != null) {
+                                    deviceLabel.setText(device.name);
+                                }
+                                connection.connect(device.host);
+                            }
+                        })
+                .show();
+    }
+
+    private void openPairing() {
+        startActivityForResult(new Intent(this, PairActivity.class), REQUEST_PAIR);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_SPEECH) {
+            if (resultCode == RESULT_OK && data != null) {
+                java.util.ArrayList<String> results =
+                        data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
+                if (results != null && !results.isEmpty() && textSheet != null) {
+                    textSheet.setVoiceText(results.get(0));
+                }
+            }
+            return;
+        }
+        if (requestCode == REQUEST_PAIR && resultCode == RESULT_OK && data != null) {
+            String host = data.getStringExtra(PairActivity.EXTRA_HOST);
+            String name = data.getStringExtra(PairActivity.EXTRA_NAME);
+            CrashLog.log("pairing returned for " + host);
+            if (name != null && deviceLabel != null) {
+                deviceLabel.setText(name);
+            }
+            if (host != null) {
+                connection.connect(host);
+            }
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (builtRevision != com.sherook.tvremote.app.Appearance.revision()) {
+            Ui.refresh(this);
+            render();
+        }
+        online = isOnline();
+        updateBanner();
+    }
+
+    private int builtRevision = com.sherook.tvremote.app.Appearance.revision();
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        connection.setListener(null);
+        if (connectivity != null && networkCallback != null) {
+            try {
+                connectivity.unregisterNetworkCallback(networkCallback);
+            } catch (Throwable ignored) {
+                // already gone
+            }
+            networkCallback = null;
+        }
+        // Only a real close ends the session. Being recreated or stopped must not kill the TV
+        // connection out from under the screen that is about to come back.
+        if (isFinishing()) {
+            connection.disconnect();
+        }
+    }
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TV Remote</string>
+    <string name="status_disconnected">Not connected</string>
+    <string name="status_connected">Connected</string>
+</resources>

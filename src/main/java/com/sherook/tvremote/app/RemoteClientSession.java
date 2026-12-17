@@ -1,0 +1,70 @@
+package com.sherook.tvremote.app;
+
+import com.sherook.tvremote.net.Identity;
+import com.sherook.tvremote.net.RemoteClient;
+
+import java.io.IOException;
+
+/** Adapts the protocol client to {@link TvConnection.Session}. */
+public final class RemoteClientSession implements TvConnection.Session {
+    private final RemoteClient client;
+
+    public RemoteClientSession(String host, Identity identity, final TvConnection connection) {
+        this.client = new RemoteClient(host, identity, new RemoteClient.Listener() {
+            @Override
+            public void onReady(RemoteClient.DeviceInfo device) {
+                connection.markReady();
+            }
+
+            @Override
+            public void onVolume(int level, int max, boolean muted) {
+                connection.onVolume(level, max, muted);
+            }
+
+            @Override
+            public void onPower(boolean on) {
+            }
+
+            @Override
+            public void onDisconnected(Throwable cause) {
+                connection.markLost(cause == null ? "Disconnected" : cause.toString());
+            }
+        });
+        client.setImeListener(new RemoteClient.ImeListener() {
+            @Override
+            public void onTextField(boolean focused, String label) {
+                connection.onTextField(focused, label);
+            }
+        });
+    }
+
+    @Override
+    public void connect() throws IOException {
+        client.connect();
+    }
+
+    @Override
+    public void sendText(String text) throws IOException {
+        client.sendText(text);
+    }
+
+    @Override
+    public boolean imeAvailable() {
+        return client.supportsIme();
+    }
+
+    @Override
+    public void sendKey(int keyCode) throws IOException {
+        client.sendKey(keyCode);
+    }
+
+    @Override
+    public void sendKey(int keyCode, int direction) throws IOException {
+        client.sendKey(keyCode, direction);
+    }
+
+    @Override
+    public void close() {
+        client.close();
+    }
+}
