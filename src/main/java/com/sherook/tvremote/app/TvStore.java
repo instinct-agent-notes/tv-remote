@@ -31,9 +31,11 @@ public final class TvStore {
     /** One paired TV. */
     public static final class Device {
         public final String host;
+        /** The advertised name. A display label, never an identity. */
         public final String name;
+        /** SHA-256 of the TV's certificate: the durable identity of this set. May be empty. */
         public final String fingerprint;
-        /** Wi-Fi MAC from the TV's certificate, used for Wake on LAN. May be empty. */
+        /** Wi-Fi MAC from the TV's certificate, used for Wake on LAN. Empty unless it is a MAC. */
         public final String mac;
 
         public Device(String host, String name, String fingerprint) {
@@ -43,8 +45,13 @@ public final class TvStore {
         public Device(String host, String name, String fingerprint, String mac) {
             this.host = host;
             this.name = name;
-            this.fingerprint = fingerprint;
-            this.mac = mac == null ? "" : mac;
+            this.fingerprint = fingerprint == null ? "" : fingerprint;
+            this.mac = com.sherook.tvremote.net.ServerCertInfo.looksLikeMac(mac) ? mac : "";
+        }
+
+        /** True when this entry knows which set it belongs to, not only where it was. */
+        public boolean identityKnown() {
+            return fingerprint.length() > 0 || mac.length() > 0;
         }
 
         public Device withMac(String newMac) {
@@ -65,8 +72,21 @@ public final class TvStore {
             if (parts.length < 4) {
                 return null;
             }
-            return new Device(unescape(parts[0]), unescape(parts[1]), unescape(parts[2]),
-                    unescape(parts[3]));
+            String host = unescape(parts[0]);
+            String name = unescape(parts[1]);
+            String fingerprint = unescape(parts[2]);
+            String fourth = unescape(parts[3]);
+            if (!com.sherook.tvremote.net.ServerCertInfo.looksLikeMac(fourth)) {
+                // Entries written before 1.2.2 stored whatever the certificate's dnQualifier held,
+                // which on a TCL set is a description like "G10_4K_GB/G10/Smart TV Pro". It is a
+                // name, not an identity: keep the address, use the text as the display name when
+                // there is none, and leave the identity unknown until the next pairing.
+                if (name.length() == 0 && fourth.length() > 0) {
+                    name = fourth;
+                }
+                return new Device(host, name, fingerprint, "");
+            }
+            return new Device(host, name, fingerprint, fourth);
         }
 
         private static String escape(String value) {
@@ -133,6 +153,51 @@ public final class TvStore {
         }
         prefs().edit().putString(KEY_DEVICES, builder.toString())
                 .putString(KEY_LAST_HOST, device.host).apply();
+    }
+
+    /** The stored TV with this MAC, or null. The MAC is the set's identity across address changes. */
+    public Device byMac(String mac) {
+        for (Device device : devices()) {
+            if (DeviceMatch.sameMac(device.mac, mac)) {
+                return device;
+            }
+        }
+        return null;
+    }
+
+    /** The stored TV with this certificate fingerprint, or null. */
+    public Device byFingerprint(String fingerprint) {
+        for (Device device : devices()) {
+            if (DeviceMatch.sameFingerprint(device.fingerprint, fingerprint)) {
+                return device;
+            }
+        }
+        return null;
+    }
+
+    /** The stored TV advertising this name, or null. */
+    public Device byName(String name) {
+        for (Device device : devices()) {
+            if (DeviceMatch.sameName(device.name, name)) {
+                return device;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Moves a known TV to a new address, keeping its name, fingerprint and MAC.
+     *
+     * <p>Routers hand out a different address after a reboot or a lease expiry often enough that
+     * pinning the address he first paired with would leave the app talking to nothing. Returns true
+     * when the stored address actually changed.
+     */
+    public boolean adoptHost(Device device, String newHost) {
+        if (device == null || !DeviceMatch.hostChanged(device.host, newHost)) {
+            return false;
+        }
+        remember(new Device(newHost.trim(), device.name, device.fingerprint, device.mac));
+        return true;
     }
 
     public void forget(String host) {

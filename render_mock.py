@@ -511,10 +511,72 @@ def compare():
     print('compare written', sheet.size)
 
 
-settings()
-textsheet()
-remote()
-compare()
-pairing()
-remote_offline()
-print('renders written')
+import sys
+if '--only-122' not in sys.argv:
+    settings()
+    textsheet()
+    remote()
+    compare()
+    pairing()
+    remote_offline()
+    print('renders written')
+
+
+def pairing_retry():
+    """The list screen with a set that is not answering: the status line, and a live card."""
+    img, d = canvas()
+    side = INSET
+    rr(d, (side, 16, side + 44, 60), 22, SURF, BORDER, 1.4)
+    chevron(d, side + 22, 38, 16, 'left', TEXT, 2)
+    label(d, side + 56, 38, 'Choose your TV', 20, TEXT, 'lm', bold=1)
+    d.arc([px(W - side - 34), px(24), px(W - side - 10), px(48)], 40, 320, fill=rgb(ACC), width=px(2.2))
+    d.polygon([(px(W - side - 26), px(22)), (px(W - side - 18), px(30)), (px(W - side - 30), px(30))], fill=rgb(ACC))
+
+    status = ['The TV is not answering at 192.168.1.6 yet.',
+              'Trying again (2 of 3)...']
+    for i, line in enumerate(status):
+        label(d, side, 84 + i * 16, line, 12, DIM)
+
+    top = 130
+    rr(d, (side, top, W - side, top + 84), 20, SURF, BORDER, 1.4)
+    d.rectangle([px(side + 16), px(top + 26), px(side + 42), px(top + 52)], outline=rgb(ACC), width=px(2))
+    label(d, side + 56, top + 30, 'G10_4K_GB', 16, TEXT, 'lm', bold=1)
+    label(d, side + 56, top + 52, '192.168.1.6', 12, DIM, 'lm')
+
+    label(d, side, top + 110, 'Tap a TV to pair', 12, DIM)
+    img.save('/downloads/tvremote/release122/pairing-retry-1.2.2.png')
+
+
+def code_entry():
+    """The six-character screen, drawn while a live session is waiting."""
+    img, d = canvas()
+    side = INSET
+    rr(d, (side, 16, side + 44, 60), 22, SURF, BORDER, 1.4)
+    chevron(d, side + 22, 38, 16, 'left', TEXT, 2)
+    label(d, side + 56, 38, 'Choose your TV', 20, TEXT, 'lm', bold=1)
+
+    label(d, W / 2, 110, 'Enter the code on your TV', 18, TEXT, 'mm', bold=1)
+    label(d, W / 2, 136, 'Six characters, shown on the TV screen.', 12, DIM, 'mm')
+
+    digits = '39B2C3'
+    total = 6 * 44 + 5 * 8
+    x = (W - total) / 2
+    for i, ch in enumerate(digits):
+        rr(d, (x, 172, x + 44, 228), 12, SURF, BORDER, 1.4)
+        label(d, x + 22, 200, ch, 24, ACC, 'mm')
+        x += 52
+
+    rr(d, (side, 292, W - side, 344), 26, ACC)
+    label(d, W / 2, 318, 'Pair', 16, ON_ACC, 'mm', bold=1)
+    label(d, W / 2, 372, 'Cancel', 13, DIM, 'mm')
+    img.save('/downloads/tvremote/release122/code-entry-1.2.2.png')
+
+
+def remote_122():
+    remote(path='release122/remote-1.2.2.png')
+
+
+pairing_retry()
+code_entry()
+remote_122()
+print('1.2.2 renders written')

@@ -24,11 +24,16 @@ import android.widget.Toast;
 
 import com.sherook.tvremote.R;
 import com.sherook.tvremote.app.CrashLog;
+import com.sherook.tvremote.app.DeviceMatch;
 import com.sherook.tvremote.app.StatusColor;
+import com.sherook.tvremote.app.TvDiscovery;
 import com.sherook.tvremote.app.WakeOnLan;
 import com.sherook.tvremote.app.TvConnection;
 import com.sherook.tvremote.app.TvRemoteApp;
 import com.sherook.tvremote.app.TvStore;
+import com.sherook.tvremote.net.DeviceProbe;
+import com.sherook.tvremote.net.Identity;
+import com.sherook.tvremote.net.ServerCertInfo;
 import com.sherook.tvremote.proto.KeyCodes;
 
 import java.util.ArrayList;
@@ -70,6 +75,14 @@ public class MainActivity extends Activity implements TvConnection.Listener {
     private boolean waking;
     private static final int REQUEST_SPEECH = 2;
 
+    /** How long one look-for-the-TV pass runs before it gives up and stops browsing. */
+    private static final long HOST_REFRESH_MS = 12000;
+    private TvDiscovery discovery;
+    private Identity identity;
+    private android.os.Handler mainHandler;
+    private boolean hostRefreshRunning;
+    private int hostRefreshes;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -97,6 +110,9 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                 deviceLabel.setText(last.name);
             }
             connection.connect(last.host);
+            // The router may have given the TV a new address since the last launch; look for it
+            // instead of pinning the address it had when it was paired.
+            refreshHost();
             if (com.sherook.tvremote.app.Appearance.wakeOnLaunch()) {
                 final TvStore.Device device = last;
                 new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
@@ -906,6 +922,136 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         if (connectedDot != null) {
             connectedDot.setBackground(Ui.circle(StatusColor.forState(state)));
         }
+        if (state == TvConnection.State.FAILED && hostRefreshes < 2) {
+            refreshHost();
+        }
+    }
+
+    // ---------------------------------------------------------------- finding the TV again
+
+    /**
+     * Looks for the TV this phone knows and follows it to a new address.
+     *
+     * <p>A set that was at 192.168.1.4 and now answers at 192.168.1.6 is the same set. Discovery
+     * finds it, the certificate in the probe says which set it is, and the stored address is
+     * rewritten so the next launch connects without a detour.
+     */
+    private void refreshHost() {
+        if (hostRefreshRunning) {
+            return;
+        }
+        final TvStore.Device known = store == null ? null : store.lastDevice();
+        if (known == null) {
+            return;
+        }
+        if (identity == null) {
+            try {
+                identity = store.identity();
+            } catch (Exception e) {
+                CrashLog.log("no identity for the address lookup: " + e);
+                return;
+            }
+        }
+        hostRefreshRunning = true;
+        hostRefreshes++;
+        CrashLog.log("looking for " + known.name + " (" + known.host + ")");
+        if (discovery != null) {
+            try {
+                discovery.stop();
+            } catch (Throwable ignored) {
+                // starting fresh anyway
+            }
+        }
+        discovery = new TvDiscovery(this);
+        try {
+            discovery.start(new TvDiscovery.Listener() {
+                @Override
+                public void onDevicesChanged(List<TvDiscovery.Found> devices) {
+                    for (TvDiscovery.Found found : devices) {
+                        if (DeviceMatch.hostChanged(known.host, found.host)) {
+                            checkMoved(known, found);
+                        }
+                    }
+                }
+
+                @Override
+                public void onError(String message) {
+                    // The status line already says the TV is not reachable; discovery failing on
+                    // top of that is not a second thing to tell him.
+                    CrashLog.log("address lookup: " + message);
+                }
+            });
+        } catch (Throwable t) {
+            CrashLog.log("address lookup failed: " + t);
+            hostRefreshRunning = false;
+            return;
+        }
+        if (mainHandler == null) {
+            mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        }
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                stopHostRefresh();
+            }
+        }, HOST_REFRESH_MS);
+    }
+
+    /** Probes one discovered address and adopts it when it is the same set. */
+    private void checkMoved(final TvStore.Device known, final TvDiscovery.Found found) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final DeviceProbe.Result probe = DeviceProbe.probe(found.host, identity, 4000);
+                if (!probe.isAndroidTv()) {
+                    return;
+                }
+                final ServerCertInfo info = probe.certificateInfo;
+                boolean sameSet = DeviceMatch.sameSet(known.fingerprint, known.mac, known.name,
+                        probe.fingerprint,
+                        info == null ? null : info.macAddress,
+                        info != null && info.name != null && info.name.length() > 0
+                                ? info.name : found.name);
+                if (!sameSet) {
+                    return;
+                }
+                if (!store.adoptHost(known, found.host)) {
+                    return;
+                }
+                CrashLog.log("tv moved " + known.host + " -> " + found.host);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (isFinishing() || isDestroyed()) {
+                            return;
+                        }
+                        stopHostRefresh();
+                        if (deviceLabel != null && known.name != null && known.name.length() > 0) {
+                            deviceLabel.setText(known.name);
+                        }
+                        if (connection.state() != TvConnection.State.READY) {
+                            connection.connect(found.host);
+                        }
+                        toast("The TV is at " + found.host + " now");
+                    }
+                });
+            }
+        }, "tv-address").start();
+    }
+
+    private void stopHostRefresh() {
+        hostRefreshRunning = false;
+        if (discovery != null) {
+            try {
+                discovery.stop();
+            } catch (Throwable ignored) {
+                // already stopped
+            }
+            discovery = null;
+        }
+        if (mainHandler != null) {
+            mainHandler.removeCallbacksAndMessages(null);
+        }
     }
 
     @Override
@@ -947,7 +1093,10 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         final List<String> labels = new ArrayList<String>();
         for (TvStore.Device device : devices) {
             String name = device.name == null || device.name.length() == 0 ? device.host : device.name;
-            labels.add(name + "  (" + device.host + ")");
+            // A set saved before the app stored certificates has an address but no identity; say so
+            // instead of pretending the entry is complete.
+            labels.add(name + "  (" + device.host + ")"
+                    + (device.identityKnown() ? "" : "  - pair again to identify it"));
         }
         labels.add("Pair a new TV...");
 
@@ -1026,6 +1175,11 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                 // already gone
             }
             networkCallback = null;
+        }
+        try {
+            stopHostRefresh();
+        } catch (Throwable ignored) {
+            // going away anyway
         }
         // Only a real close ends the session. Being recreated or stopped must not kill the TV
         // connection out from under the screen that is about to come back.

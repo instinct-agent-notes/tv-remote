@@ -90,9 +90,9 @@ public final class RemoteClient implements Closeable {
     private final java.util.concurrent.ExecutorService sender =
             java.util.concurrent.Executors.newSingleThreadExecutor();
 
-    private SSLSocket socket;
-    private InputStream input;
-    private OutputStream output;
+    private volatile SSLSocket socket;
+    private volatile InputStream input;
+    private volatile OutputStream output;
     private Thread reader;
     private volatile boolean closed;
     private volatile boolean configured;
@@ -172,9 +172,13 @@ public final class RemoteClient implements Closeable {
 
     private void readLoop() {
         Throwable failure = null;
+        final InputStream stream = input;
+        if (stream == null) {
+            return;
+        }
         try {
             while (!closed) {
-                byte[] frame = Proto.readDelimited(input);
+                byte[] frame = Proto.readDelimited(stream);
                 if (frame == null) {
                     break;
                 }
@@ -411,17 +415,22 @@ public final class RemoteClient implements Closeable {
         send(RemoteMessages.launchApp(appLink));
     }
 
+    /**
+     * Ends the session. Safe from any thread and safe to call twice: the socket is detached here and
+     * closed on a background thread, because closing a TLS socket writes its queued records out and
+     * that write is not allowed on the UI thread.
+     */
     @Override
     public void close() {
         closed = true;
         sender.shutdownNow();
-        if (socket != null) {
-            try {
-                socket.close();
-            } catch (IOException ignored) {
-                // closing anyway
-            }
+        SSLSocket taken;
+        synchronized (this) {
+            taken = socket;
             socket = null;
+            input = null;
+            output = null;
         }
+        SocketCloser.closeQuietly(taken);
     }
 }

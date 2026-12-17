@@ -29,11 +29,19 @@ public final class DeviceProbe {
         public final Status status;
         public final ServerCertInfo certificateInfo;
         public final String detail;
+        /** SHA-256 of the answering certificate in hex, or null when nothing answered. */
+        public final String fingerprint;
 
-        Result(Status status, ServerCertInfo certificateInfo, String detail) {
+        public Result(Status status, ServerCertInfo certificateInfo, String detail) {
+            this(status, certificateInfo, detail, null);
+        }
+
+        public Result(Status status, ServerCertInfo certificateInfo, String detail,
+                      String fingerprint) {
             this.status = status;
             this.certificateInfo = certificateInfo;
             this.detail = detail;
+            this.fingerprint = fingerprint;
         }
 
         public boolean isAndroidTv() {
@@ -50,7 +58,8 @@ public final class DeviceProbe {
             socket = Tls.connect(Tls.clientContext(identity), host, PairingClient.PAIRING_PORT, timeoutMillis);
             X509Certificate certificate = Tls.peerCertificate(socket);
             ServerCertInfo info = ServerCertInfo.from(certificate);
-            return new Result(Status.ANDROID_TV, info, null);
+            return new Result(Status.ANDROID_TV, info, null,
+                    ServerCertInfo.fingerprintOf(certificate));
         } catch (SSLException e) {
             return new Result(Status.NOT_ANDROID_TV, null,
                     "the device answered on port " + PairingClient.PAIRING_PORT
@@ -61,13 +70,9 @@ public final class DeviceProbe {
         } catch (GeneralSecurityException e) {
             return new Result(Status.NOT_ANDROID_TV, null, "TLS setup failed: " + e.getMessage());
         } finally {
-            if (socket != null) {
-                try {
-                    socket.close();
-                } catch (IOException ignored) {
-                    // done with it
-                }
-            }
+            // Off the calling thread: a TLS close writes queued records, which Android refuses on
+            // the main thread. The probe is quick, so the extra hand-off costs nothing.
+            SocketCloser.closeQuietly(socket);
         }
     }
 }

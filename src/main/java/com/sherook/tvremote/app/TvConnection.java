@@ -107,11 +107,8 @@ public final class TvConnection {
         switch (state) {
             case READY:
                 return "Connected";
-            case CONNECTING:
-                return "Connecting...";
-            case FAILED:
-                return detail;
             default:
+                // CONNECTING carries its own detail: "Connecting...", or which retry is running.
                 return detail;
         }
     }
@@ -130,74 +127,105 @@ public final class TvConnection {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                if (closed) {
-                    created.close();
-                    return;
-                }
-                try {
-                    ProtocolLog.add("session connect " + host);
-                    created.connect();
-                    if (!closed) {
-                        setState(State.READY, "Connected");
+                Session current = created;
+                int attempt = 0;
+                while (true) {
+                    attempt++;
+                    if (closed) {
+                        if (current != null) {
+                            current.close();
+                        }
+                        return;
                     }
-                    return;
-                } catch (IOException first) {
-                    ProtocolLog.add("session failed: " + first + " - retrying once");
-                } catch (Throwable t) {
-                    ProtocolLog.add("session crashed: " + t);
-                    created.close();
-                    if (!closed) {
-                        setState(State.FAILED, "Could not connect: " + t);
-                    }
-                    return;
-                }
-                // A stale session left on the TV side is common after an aborted connection, and our
-                // own half-open TLS state is no good either. Throw the failed session away, open a
-                // fresh one and give it one more try before telling the user anything.
-                created.close();
-                if (closed) {
-                    return;
-                }
-                session = null;
-                try {
-                    Thread.sleep(900);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    return;
-                }
-                if (closed) {
-                    return;
-                }
-                final Session fresh = factory.open(host);
-                if (fresh == null) {
-                    if (!closed) {
-                        setState(State.NONE, "Not connected");
-                    }
-                    return;
-                }
-                session = fresh;
-                try {
-                    fresh.connect();
-                    if (!closed) {
-                        setState(State.READY, "Connected");
-                    }
-                } catch (IOException second) {
-                    ProtocolLog.add("retry failed: " + second);
-                    fresh.close();
-                    session = null;
-                    if (!closed) {
-                        setState(State.FAILED, describe(second));
-                    }
-                } catch (Throwable t) {
-                    ProtocolLog.add("retry crashed: " + t);
-                    fresh.close();
-                    session = null;
-                    if (!closed) {
-                        setState(State.FAILED, "Could not connect: " + t);
+                    try {
+                        ProtocolLog.add("session connect " + host + " (attempt " + attempt + ")");
+                        current.connect();
+                        if (!closed) {
+                            setState(State.READY, "Connected");
+                        }
+                        return;
+                    } catch (Throwable t) {
+                        if (current != null) {
+                            current.close();
+                        }
+                        session = null;
+                        ProtocolLog.add("attempt " + attempt + " failed: " + t);
+                        if (closed) {
+                            return;
+                        }
+                        if (attempt > MAX_ATTEMPTS) {
+                            setState(State.FAILED, describe(t, host));
+                            return;
+                        }
+                        // A set that is asleep, or whose remote service has just closed its port,
+                        // answers nothing for a few seconds and then comes back. Waiting a little
+                        // longer is worth more than telling the user the TV is gone.
+                        setState(State.CONNECTING, retryText(t, attempt + 1, host));
+                        if (!sleep(backoffMillis(attempt))) {
+                            return;
+                        }
+                        if (closed) {
+                            return;
+                        }
+                        current = factory.open(host);
+                        if (current == null) {
+                            if (!closed) {
+                                setState(State.NONE, "Not connected");
+                            }
+                            return;
+                        }
+                        session = current;
                     }
                 }
             }
         }, "tv-connection").start();
+    }
+
+    /** Waits between attempts. Returns false when the thread was interrupted. */
+    private static boolean sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    private long backoffMillis(int attempt) {
+        long[] table = backoff;
+        int index = Math.min(attempt - 1, table.length - 1);
+        return table[index];
+    }
+
+    /**
+     * Replaces the waits between attempts, in milliseconds. The tests use this so they do not sleep
+     * for the real backoff; nothing in the app calls it.
+     */
+    public void setRetryBackoffMillis(long... millis) {
+        if (millis == null || millis.length == 0) {
+            backoff = BACKOFF_MS;
+            return;
+        }
+        backoff = millis.clone();
+    }
+
+    /**
+     * How many attempts one connect call makes. The first try is immediate; the rest wait out a set
+     * that is waking up or a service that has not reopened its port yet.
+     */
+    private static final int MAX_ATTEMPTS = 4;
+
+    private static final long[] BACKOFF_MS = {1200L, 2500L, 4000L};
+
+    private volatile long[] backoff = BACKOFF_MS;
+
+    private static String retryText(Throwable cause, int nextAttempt, String host) {
+        if (cause instanceof com.sherook.tvremote.net.TvErrors.NoTvServiceException) {
+            return "The TV is not answering at " + host + " yet. Trying again ("
+                    + nextAttempt + " of " + MAX_ATTEMPTS + ")...";
+        }
+        return "Connecting... (attempt " + nextAttempt + " of " + MAX_ATTEMPTS + ")";
     }
 
     /** Sends one key press, or says why it could not. */
@@ -328,9 +356,10 @@ public final class TvConnection {
         }
     }
 
-    private static String describe(Throwable cause) {
+    private static String describe(Throwable cause, String host) {
         if (cause instanceof com.sherook.tvremote.net.TvErrors.NoTvServiceException) {
-            return "The TV is not reachable. Check it is on and on the same Wi-Fi.";
+            return "The TV is not answering at " + host + ". It may be asleep, or its address may "
+                    + "have changed. Tap the name at the top to pick it again.";
         }
         if (cause instanceof com.sherook.tvremote.net.TvErrors.NotAndroidTvException) {
             return "The TV refused the session. On the TV, open Settings > Apps > See all apps > "

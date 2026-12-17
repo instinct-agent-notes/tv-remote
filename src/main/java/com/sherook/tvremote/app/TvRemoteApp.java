@@ -5,11 +5,20 @@ import android.app.Application;
 /** Installs the crash reporter before anything else can fail. */
 public class TvRemoteApp extends Application {
     private TvConnection connection;
+    private PairingFlow pairingFlow;
     private com.sherook.tvremote.net.Identity identity;
 
     /** The one connection object the whole UI shares. */
     public TvConnection connection() {
         return connection;
+    }
+
+    /**
+     * The one pairing flow. It lives here rather than in the pairing screen so a re-created screen
+     * finds the same open session and the code entry it was in the middle of.
+     */
+    public PairingFlow pairingFlow() {
+        return pairingFlow;
     }
 
     public com.sherook.tvremote.net.Identity identity() {
@@ -40,6 +49,26 @@ public class TvRemoteApp extends Application {
                 main.post(action);
             }
         });
+        pairingFlow = new PairingFlow(
+                new PairingFlow.Prober() {
+                    @Override
+                    public com.sherook.tvremote.net.DeviceProbe.Result probe(String host, int timeoutMillis) {
+                        return com.sherook.tvremote.net.DeviceProbe.probe(host, identity, timeoutMillis);
+                    }
+                },
+                new PairingFlow.Sessions() {
+                    @Override
+                    public com.sherook.tvremote.net.PairingSession open(String host) {
+                        return new com.sherook.tvremote.net.PairingClient(
+                                host, identity, com.sherook.tvremote.net.Identity.newClientName());
+                    }
+                },
+                new PairingFlow.Dispatcher() {
+                    @Override
+                    public void post(Runnable action) {
+                        main.post(action);
+                    }
+                });
         com.sherook.tvremote.net.ProtoLog.setSink(new com.sherook.tvremote.net.ProtoLog.Sink() {
             @Override
             public void add(String message) {

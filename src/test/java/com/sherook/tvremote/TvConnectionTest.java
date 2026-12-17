@@ -164,7 +164,7 @@ public class TvConnectionTest {
     }
 
     @Test
-    public void twoFailuresStopAndNameTheTvServiceFix() throws Exception {
+    public void repeatedFailuresStopAndNameTheTvServiceFix() throws Exception {
         TvConnection connection = new TvConnection(new TvConnection.Factory() {
             @Override
             public TvConnection.Session open(String host) {
@@ -173,6 +173,7 @@ public class TvConnectionTest {
                 return broken;
             }
         });
+        connection.setRetryBackoffMillis(5, 5, 5);
         connection.connect("127.0.0.1");
         awaitState(connection, TvConnection.State.FAILED);
         String text = connection.statusText();

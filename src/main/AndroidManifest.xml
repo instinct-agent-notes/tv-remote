@@ -28,9 +28,12 @@
             android:exported="false"
             android:label="@string/app_name" />
 
+        <!-- Pairing holds a live socket while the TV shows a code, so a configuration change must
+             not re-create the screen and tear that session down. -->
         <activity
             android:name=".ui.PairActivity"
             android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density|fontScale|layoutDirection|locale"
             android:label="@string/app_name" />
 
         <activity

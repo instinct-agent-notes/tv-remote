@@ -4,6 +4,37 @@ This repository starts at 1.2.0. Earlier builds (1.0.0 to 1.1.12) were shipped a
 the project was developed without version control, so they have no tags, commits or diffs here. Their
 notes are reconstructed from the build reports sent with each one, in [HISTORY.md](HISTORY.md).
 
+## 1.2.2 - versionCode 26
+
+The crash on the pairing screen, and a TV that stops answering.
+
+- **Fixed: the app closed itself while the TV showed its pairing code.** Closing the pairing socket on
+  the UI thread threw `NetworkOnMainThreadException` from the TLS shutdown, which killed the process.
+  Every socket close now runs on a background thread and is safe to call twice: pairing, the remote
+  connection and the address probe.
+- **Fixed: the pairing session no longer belongs to the screen.** The probe/pair/code flow lives in the
+  application object, so a re-created screen (rotation, keyboard, theme) finds the same open session
+  and the code entry it was in. The pairing screen also handles the configuration changes itself.
+- **A silent probe is no longer a failure.** `NO_SERVICE` from an address this phone has paired with is
+  retried with backoff and pairing is still attempted, because the pairing port is the authority. A
+  wrong address gets a different message. Leaving the screen detaches it; it never closes the session
+  and never waits on a socket.
+- **Fixed: a device name was stored as the TV's MAC address.** The certificate's dnQualifier holds
+  `G10_4K_GB/G10/Smart TV Pro` on a TCL set, and that text went into the MAC field. The MAC field now
+  only accepts a real MAC; a paired TV is remembered by the SHA-256 fingerprint of its certificate
+  plus its last address, with the advertised name used only as the label. Entries saved by earlier
+  builds keep their address, move the stray text to the display name, and say in Settings and in the
+  TV list that they need one more pairing to be identified.
+- **The TV is followed when its address changes.** Discovery at launch (and once after a failed
+  connection) probes what it finds, matches it by the MAC in its certificate (name as fallback),
+  rewrites the stored address and reconnects.
+- **Connecting retries with backoff** (1.2 s, 2.5 s, 4 s) before saying the TV is unreachable, and says
+  it may be asleep rather than that it is gone.
+- **A rejected code asks the TV for a new one** and keeps the code screen up.
+- 113 tests pass, including the pairing flow driven through probe OK, pairing started, then a silent
+  probe with the session still open, and a set that advertises a name and no usable MAC. Not verified
+  on real hardware: no phone or TV here.
+
 ## 1.2.1 - versionCode 25
 
 New app identity, same features.

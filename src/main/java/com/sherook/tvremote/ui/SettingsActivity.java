@@ -701,6 +701,8 @@ public class SettingsActivity extends Activity {
         card.addView(divider());
 
         TvStore.Device last = store.lastDevice();
+        // Only a real MAC is ever shown here. A value that is not one is not a MAC, and a device
+        // name must never be labelled as an address.
         String mac = last == null || last.mac.length() == 0 ? "Not set" : last.mac;
         card.addView(valueRow("TV MAC address", mac, new View.OnClickListener() {
             @Override
@@ -708,6 +710,15 @@ public class SettingsActivity extends Activity {
                 editMac();
             }
         }));
+        if (last != null && !last.identityKnown()) {
+            TextView note = new TextView(this);
+            note.setText("This TV was paired before the app stored its certificate, so the app knows "
+                    + "its address but not which set it is. Pair it once more to record that.");
+            note.setTextColor(Ui.TEXT_DIM);
+            note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            note.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), Ui.dp(this, 12));
+            card.addView(note);
+        }
         card.addView(divider());
 
         card.addView(switchRow("Wake when the app opens", Appearance.wakeOnLaunch(),

@@ -6,24 +6,100 @@ import java.security.cert.X509Certificate;
  * What the TV tells us about itself in its certificate subject.
  *
  * <p>The Android TV Remote Service presents a self-signed certificate whose subject carries the
- * device name in CN and the Wi-Fi MAC address in the dnQualifier attribute, which is how the Google
- * TV app names discovered devices before pairing.
+ * device name in CN and, on some sets, the Wi-Fi MAC address in the dnQualifier attribute.
+ *
+ * <p>The dnQualifier is not reliable: a TCL set fills it with a device description
+ * ("G10_4K_GB/G10/Smart TV Pro"), not a MAC. That text used to be stored as the TV's MAC address,
+ * which is a name pretending to be an identifier. It is kept here as
+ * {@link #hardwareDescriptor}, and {@link #macAddress} is only ever set when the value really is a
+ * MAC.
  */
 public final class ServerCertInfo {
     public final String name;
+    /** The Wi-Fi MAC address, or null when the certificate does not carry a usable one. */
     public final String macAddress;
+    /** The raw dnQualifier text, which on some sets is a description rather than a MAC. */
+    public final String hardwareDescriptor;
 
     public ServerCertInfo(String name, String macAddress) {
+        this(name, macAddress, null);
+    }
+
+    public ServerCertInfo(String name, String macAddress, String hardwareDescriptor) {
         this.name = name;
-        this.macAddress = macAddress;
+        this.macAddress = looksLikeMac(macAddress) ? macAddress.trim() : null;
+        this.hardwareDescriptor = hardwareDescriptor;
     }
 
     public static ServerCertInfo from(X509Certificate certificate) {
         if (certificate == null) {
-            return new ServerCertInfo(null, null);
+            return new ServerCertInfo(null, null, null);
         }
         String dn = certificate.getSubjectX500Principal().getName(javax.security.auth.x500.X500Principal.RFC2253);
-        return new ServerCertInfo(attribute(dn, "CN"), attribute(dn, "DNQ"));
+        String descriptor = attribute(dn, "DNQ");
+        return new ServerCertInfo(attribute(dn, "CN"), descriptor, descriptor);
+    }
+
+    /**
+     * The durable identity of a set: the SHA-256 of its certificate, in hex.
+     *
+     * <p>The certificate is what the TV presents on every connection and what pairing stores on the
+     * TV, so its fingerprint identifies the set without depending on an address or a name.
+     */
+    public static String fingerprintOf(X509Certificate certificate) {
+        if (certificate == null) {
+            return null;
+        }
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(certificate.getEncoded());
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest) {
+                hex.append(String.format(java.util.Locale.US, "%02X", b));
+            }
+            return hex.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** True when the text is a MAC address: twelve hex digits, optionally separated by : or -. */
+    public static boolean looksLikeMac(String value) {
+        if (value == null) {
+            return false;
+        }
+        String hex = normalizeMac(value);
+        if (hex.length() != 12) {
+            return false;
+        }
+        for (int i = 0; i < hex.length(); i++) {
+            if (Character.digit(hex.charAt(i), 16) < 0) {
+                return false;
+            }
+        }
+        // A run of twelve letters and digits with no separators is also how a name can look, so
+        // require either the separators or a value that is only hex characters.
+        String trimmed = value.trim();
+        if (trimmed.length() == 12) {
+            return true;
+        }
+        return trimmed.length() == 17
+                && (trimmed.charAt(2) == ':' || trimmed.charAt(2) == '-');
+    }
+
+    /** Uppercases and strips the separators of a MAC address. */
+    public static String normalizeMac(String value) {
+        if (value == null) {
+            return "";
+        }
+        StringBuilder builder = new StringBuilder();
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (Character.isLetterOrDigit(c)) {
+                builder.append(Character.toUpperCase(c));
+            }
+        }
+        return builder.toString();
     }
 
     public static String attribute(String dn, String key) {

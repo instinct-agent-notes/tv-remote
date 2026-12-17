@@ -27,14 +27,13 @@ import android.widget.TextView;
 import com.sherook.tvremote.R;
 import com.sherook.tvremote.app.CrashLog;
 import com.sherook.tvremote.app.LayoutSpec;
+import com.sherook.tvremote.app.PairingFlow;
 import com.sherook.tvremote.app.ScanWindow;
 import com.sherook.tvremote.app.TvDiscovery;
+import com.sherook.tvremote.app.TvRemoteApp;
 import com.sherook.tvremote.app.TvStore;
-import com.sherook.tvremote.net.DeviceProbe;
 import com.sherook.tvremote.net.Identity;
-import com.sherook.tvremote.net.PairingClient;
 import com.sherook.tvremote.net.ServerCertInfo;
-import com.sherook.tvremote.net.TvErrors;
 
 import java.util.List;
 
@@ -68,10 +67,6 @@ public class PairActivity extends Activity {
     private TextView codeError;
     private View pairButton;
 
-    private PairingClient pairing;
-    private String pendingHost;
-    private String pendingMac;
-    private String pendingName;
     private final EditText[] digits = new EditText[6];
 
     @Override
@@ -87,6 +82,19 @@ public class PairActivity extends Activity {
         }
         discovery = new TvDiscovery(this);
         setContentView(build());
+        flow = ((TvRemoteApp) getApplication()).pairingFlow();
+        if (flow != null) {
+            flow.setListener(flowListener);
+            if (flow.stage() == PairingFlow.Stage.CODE) {
+                // The pairing session outlived the previous screen (a rotation, the keyboard, a
+                // re-created activity). Keep the code entry he was on instead of starting over.
+                showCode();
+                if (status != null) {
+                    status.setText(flow.message());
+                }
+                return;
+            }
+        }
         startDiscovery();
     }
 
@@ -107,6 +115,10 @@ public class PairActivity extends Activity {
         back.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                // Leaving on purpose ends the attempt; the TV stops waiting for a code.
+                if (flow != null) {
+                    flow.cancel();
+                }
                 finish();
             }
         });
@@ -278,8 +290,9 @@ public class PairActivity extends Activity {
         cancel.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (pairing != null) {
-                    pairing.close();
+                if (flow != null) {
+                    // Safe on this thread: the flow closes the socket on its own thread.
+                    flow.cancel();
                 }
                 showList();
             }
@@ -478,6 +491,7 @@ public class PairActivity extends Activity {
                         : "Looking for TVs on this Wi-Fi...")
                 : "Tap a TV to pair");
         for (final TvDiscovery.Found device : devices) {
+            adoptMovedHost(device.name, device.host, null);
             list.addView(card(device));
         }
     }
@@ -551,68 +565,166 @@ public class PairActivity extends Activity {
 
     // ------------------------------------------------------------ pairing
 
-    private void beginPairing(final String host, final String name) {
-        status.setText("Checking " + host + "...");
-        showList();
-        CrashLog.log("probe " + host);
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                final DeviceProbe.Result probe = DeviceProbe.probe(host, identity, 6000);
-                CrashLog.log("probe result " + probe.status);
-                if (!probe.isAndroidTv()) {
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (isFinishing()) {
-                                return;
-                            }
-                            status.setText(probe.status == DeviceProbe.Status.NO_SERVICE
-                                    ? "Nothing answered at that address. Check the TV is on and on this Wi-Fi."
-                                    : "That device is not an Android TV, so this app cannot control it.");
-                        }
-                    });
-                    return;
-                }
-                final ServerCertInfo info = probe.certificateInfo;
-                pairing = new PairingClient(host, identity, Identity.newClientName());
-                try {
-                    CrashLog.log("pairing begin");
-                    pairing.begin();
-                    CrashLog.log("pairing begin ok");
-                } catch (final Exception e) {
-                    CrashLog.log("pairing begin failed: " + e);
-                    pairing.close();
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (!isFinishing()) {
-                                status.setText("Could not start pairing: " + e.getMessage());
-                            }
-                        }
-                    });
-                    return;
-                }
-                pendingHost = host;
-                pendingMac = info != null ? info.macAddress : null;
-                CrashLog.log("pairing mac " + pendingMac);
-                pendingName = name != null ? name : (info != null && info.name != null ? info.name : "TV");
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (!isFinishing()) {
-                            showCode();
-                        }
-                    }
-                });
+    private PairingFlow flow;
+
+    /** The flow outlives this screen, so a re-created activity finds the same open session. */
+    private final PairingFlow.Listener flowListener = new PairingFlow.Listener() {
+        @Override
+        public void onStage(PairingFlow.Stage stage, String message) {
+            onFlowStage(stage, message);
+        }
+    };
+
+    private void onFlowStage(PairingFlow.Stage stage, String message) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        boolean onCodeScreen = codeScreen != null && codeScreen.getVisibility() == View.VISIBLE;
+        if (message != null && message.length() > 0) {
+            if (status != null) {
+                status.setText(message);
             }
-        }, "pair-probe").start();
+            if (onCodeScreen && codeError != null && stage != PairingFlow.Stage.CODE) {
+                // On the code screen the message belongs under the boxes, and only when it is a
+                // retry or a failure. The plain "enter the code" line would just repeat the hint.
+                codeError.setText(message);
+            }
+        }
+        switch (stage) {
+            case CODE:
+                if (flow != null) {
+                    adoptMovedHostByFingerprint(flow.fingerprint(), flow.host());
+                    adoptMovedHostByMac(flow.mac(), flow.host());
+                }
+                showCode();
+                break;
+            case PAIRED:
+                // Only a finished pairing closes this screen. Nothing else in the flow does.
+                if (flow != null) {
+                    rememberPairedTv();
+                    Intent result = new Intent();
+                    result.putExtra(EXTRA_HOST, flow.host());
+                    result.putExtra(EXTRA_NAME, flow.name());
+                    setResult(RESULT_OK, result);
+                }
+                finish();
+                break;
+            case FAILED:
+                showList();
+                break;
+            case CHECKING:
+            case PAIRING:
+                // Keep the code screen up while it is retrying; only fall back to the list when the
+                // user was not already entering a code.
+                if (!onCodeScreen) {
+                    showList();
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    /**
+     * Saves what the pairing just established: the address it is at now, its display name, the
+     * certificate fingerprint that identifies the set, and its MAC when the certificate has one.
+     */
+    private void rememberPairedTv() {
+        try {
+            store.remember(new TvStore.Device(flow.host(), flow.name(), flow.fingerprint(),
+                    flow.mac()));
+        } catch (Throwable t) {
+            CrashLog.log("could not save device: " + t);
+        }
+    }
+
+    /** Starts looking for the TV at this address, without ever closing this screen. */
+    private void beginPairing(final String host, final String name) {
+        if (flow == null) {
+            status.setText("Pairing is not available in this build.");
+            return;
+        }
+        showList();
+        status.setText("Checking " + host + "...");
+        CrashLog.log("probe " + host);
+        flow.start(host, name, isKnownHost(host));
+    }
+
+    /** True when this address belongs to a set he has paired before. */
+    private boolean isKnownHost(String host) {
+        if (host == null || store == null) {
+            return false;
+        }
+        for (TvStore.Device device : store.devices()) {
+            if (host.equals(device.host)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Points a stored TV at the address it answers on now.
+     *
+     * <p>Matched by the MAC in its certificate when there is one, otherwise by its advertised name.
+     * A TV that moved from 192.168.1.4 to 192.168.1.6 is the same TV, and the app has to follow it.
+     */
+    private void adoptMovedHost(String name, String host, ServerCertInfo info) {
+        if (store == null || host == null) {
+            return;
+        }
+        try {
+            TvStore.Device known = null;
+            if (info != null && info.macAddress != null) {
+                known = store.byMac(info.macAddress);
+            }
+            if (known == null) {
+                known = store.byName(name);
+            }
+            adopt(known, host);
+        } catch (Throwable t) {
+            CrashLog.log("could not update the address: " + t);
+        }
+    }
+
+    private void adoptMovedHostByMac(String mac, String host) {
+        if (store == null || host == null || mac == null || mac.length() == 0) {
+            return;
+        }
+        try {
+            adopt(store.byMac(mac), host);
+        } catch (Throwable t) {
+            CrashLog.log("could not update the address: " + t);
+        }
+    }
+
+    /** The same set, recognised by its certificate rather than by its name. */
+    private void adoptMovedHostByFingerprint(String fingerprint, String host) {
+        if (store == null || host == null || fingerprint == null || fingerprint.length() == 0) {
+            return;
+        }
+        try {
+            adopt(store.byFingerprint(fingerprint), host);
+        } catch (Throwable t) {
+            CrashLog.log("could not update the address: " + t);
+        }
+    }
+
+    private void adopt(TvStore.Device known, String host) {
+        if (known != null && store.adoptHost(known, host)) {
+            CrashLog.log("tv moved " + known.host + " -> " + host);
+        }
     }
 
     private void showCode() {
+        if (codeScreen == null || listScreen == null) {
+            return;
+        }
         listScreen.setVisibility(View.GONE);
         codeScreen.setVisibility(View.VISIBLE);
-        codeError.setText("");
+        if (codeError != null) {
+            codeError.setText("");
+        }
         for (EditText box : digits) {
             box.setText("");
         }
@@ -631,80 +743,39 @@ public class PairActivity extends Activity {
 
     private void submitCode() {
         final String code = currentCode();
-        if (code.length() != 6 || pairing == null) {
+        if (code.length() != 6 || flow == null) {
             return;
         }
-        codeError.setText("");
+        if (codeError != null) {
+            codeError.setText("");
+        }
         pairButton.setEnabled(false);
         CrashLog.log("pairing submit");
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    pairing.finish(code);
-                    pairing.close();
-                    CrashLog.log("pairing ok");
-                    try {
-                        // The TV's certificate carries its Wi-Fi MAC, which is what Wake on LAN needs.
-                        String mac = pendingMac == null ? "" : pendingMac;
-                        store.remember(new TvStore.Device(pendingHost, pendingName, null, mac));
-                    } catch (Throwable t) {
-                        CrashLog.log("could not save device: " + t);
-                    }
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            Intent result = new Intent();
-                            result.putExtra(EXTRA_HOST, pendingHost);
-                            result.putExtra(EXTRA_NAME, pendingName);
-                            setResult(RESULT_OK, result);
-                            finish();
-                        }
-                    });
-                } catch (final TvErrors.PairingRejectedException e) {
-                    pairing.close();
-                    CrashLog.log("pairing rejected: " + e.getMessage());
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (isFinishing()) {
-                                return;
-                            }
-                            codeError.setText(e.status == -1
-                                    ? "That code does not match this TV. Check the six characters."
-                                    : "The TV rejected the code. Try pairing again.");
-                            pairButton.setEnabled(true);
-                        }
-                    });
-                } catch (final Exception e) {
-                    pairing.close();
-                    CrashLog.log("pairing failed: " + e);
-                    runOnUiThread(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (isFinishing()) {
-                                return;
-                            }
-                            codeError.setText("Pairing failed: " + e.getMessage());
-                            pairButton.setEnabled(true);
-                        }
-                    });
-                }
-            }
-        }, "pair-submit").start();
+        flow.submit(code);
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        cancelScanTimeout();
+        // Leaving this screen must never crash, never wait on a socket, and never throw away a
+        // pairing session the TV is already showing a code for. The flow owns the session, so this
+        // only detaches the screen from it.
+        try {
+            cancelScanTimeout();
+        } catch (Throwable ignored) {
+            // going away anyway
+        }
         try {
             discovery.stop();
         } catch (Throwable ignored) {
             // going away anyway
         }
-        if (pairing != null) {
-            pairing.close();
+        if (flow != null) {
+            try {
+                flow.setListener(null);
+            } catch (Throwable ignored) {
+                // going away anyway
+            }
         }
     }
 }
