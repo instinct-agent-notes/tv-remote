@@ -85,12 +85,20 @@ public final class RemoteMessages {
     }
 
     public static final String CLIENT_PACKAGE = "com.sherook.tvremote";
-    public static final String CLIENT_APP_VERSION = "1.2.0";
+    /** Replaced at startup with the real package version, so the TV and the logs agree. */
+    private static String clientAppVersion = "1.2.0";
 
     /** DeviceInfo as the real remote app fills it: model, manufacturer, os, os version. */
     private static volatile String clientModel = "Android";
     private static volatile String clientManufacturer = "Android";
     private static volatile String clientOsVersion = "1";
+
+    /** Sets the version this build reports to the TV. Called once at startup. */
+    public static void setClientAppVersion(String version) {
+        if (version != null && version.length() > 0) {
+            clientAppVersion = version;
+        }
+    }
 
     public static void setClientDevice(String model, String manufacturer, String osVersion) {
         clientModel = model == null ? "Android" : model;
@@ -108,7 +116,7 @@ public final class RemoteMessages {
             Proto.writeInt(out, 3, 1);              // 1 = Android, 2 = iOS
             Proto.writeString(out, 4, clientOsVersion);
             Proto.writeString(out, 5, CLIENT_PACKAGE);
-            Proto.writeString(out, 6, CLIENT_APP_VERSION);
+            Proto.writeString(out, 6, clientAppVersion);
         });
         byte[] configure = Proto.build(out -> {
             Proto.writeInt(out, 1, features);

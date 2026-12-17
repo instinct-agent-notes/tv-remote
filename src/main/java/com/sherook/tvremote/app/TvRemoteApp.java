@@ -29,6 +29,12 @@ public class TvRemoteApp extends Application {
     public void onCreate() {
         super.onCreate();
         CrashLog.install(this);
+        try {
+            com.sherook.tvremote.proto.RemoteMessages.setClientAppVersion(
+                    getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
+        } catch (Throwable t) {
+            CrashLog.log("could not read the app version: " + t);
+        }
         com.sherook.tvremote.proto.RemoteMessages.setClientDevice(
                 android.os.Build.MODEL, android.os.Build.MANUFACTURER,
                 android.os.Build.VERSION.RELEASE);

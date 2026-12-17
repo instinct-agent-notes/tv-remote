@@ -16,11 +16,8 @@ public final class ArpTable {
     private ArpTable() {
     }
 
-    /** The MAC for this address from the kernel's table, or null when it is not there. */
-    public static String lookup(String host) {
-        if (host == null || host.length() == 0) {
-            return null;
-        }
+    /** The whole neighbour table, or "" when it cannot be read. */
+    public static String read() {
         BufferedReader reader = null;
         try {
             reader = new BufferedReader(new FileReader(ARP_FILE));
@@ -29,7 +26,28 @@ public final class ArpTable {
             while ((line = reader.readLine()) != null) {
                 text.append(line).append('\n');
             }
-            return parse(text.toString(), host);
+            return text.toString();
+        } catch (Throwable t) {
+            return "";
+        } finally {
+            if (reader != null) {
+                try {
+                    reader.close();
+                } catch (Throwable ignored) {
+                    // done with it
+                }
+            }
+        }
+    }
+
+    /** The MAC for this address from the kernel's table, or null when it is not there. */
+    public static String lookup(String host) {
+        if (host == null || host.length() == 0) {
+            return null;
+        }
+        BufferedReader reader = null;
+        try {
+            return parse(read(), host);
         } catch (Throwable t) {
             return null;
         } finally {

@@ -783,13 +783,25 @@ public class MainActivity extends Activity implements TvConnection.Listener {
     private void powerPressed() {
         TvStore.Device last = store.lastDevice();
         powerPressedAt = android.os.SystemClock.elapsedRealtime();
-        boolean unreachable = connection.state() == TvConnection.State.FAILED
-                || connection.state() == TvConnection.State.NONE;
-        if (com.sherook.tvremote.app.Appearance.wakeOnLan() && unreachable && last != null) {
-            wake(last, true);
-            return;
+        boolean ready = connection.state() == TvConnection.State.READY;
+        boolean hasMac = last != null && WakeOnLan.parseMac(last.mac) != null;
+        switch (com.sherook.tvremote.app.WakePolicy.decide(ready, hasMac,
+                com.sherook.tvremote.app.Appearance.wakeOnLan())) {
+            case SEND_KEY:
+                sendKey(KeyCodes.POWER);
+                return;
+            case WAKE:
+                wake(last, true);
+                return;
+            default:
+                // Nothing to send a key over and no packet to send: say which is missing.
+                if (last == null) {
+                    toast("Pair a TV first");
+                } else {
+                    wake(last, true);
+                }
+                return;
         }
-        sendKey(KeyCodes.POWER);
     }
 
     /**
@@ -829,12 +841,17 @@ public class MainActivity extends Activity implements TvConnection.Listener {
             return;
         }
 
+        // Is the TV on the network at all? That decides whether a packet can help.
+        final com.sherook.tvremote.net.Reachability.Status reach =
+                com.sherook.tvremote.net.Reachability.check(device.host, 500);
+        CrashLog.log("reachability " + reach);
+        recordReachability(reach);
         String broadcast = phone == null ? null
                 : WakeOnLan.broadcastFor(phone[0], Integer.parseInt(phone[1]));
         waking = true;
+        connection.markWaking("Waking the TV...");
         if (statusLabel != null) {
-            statusLabel.setText("Wake packet sent to " + WakeOnLan.formatMac(mac)
-                    + ". Waiting for the TV...");
+            statusLabel.setText("Waking the TV... wake packet sent to " + WakeOnLan.formatMac(mac));
         }
         if (connectedDot != null) {
             connectedDot.setBackground(Ui.circle(StatusColor.TRYING));
@@ -881,6 +898,13 @@ public class MainActivity extends Activity implements TvConnection.Listener {
      * <p>Without this, "the TV did not wake" is a guess. With it, the screen can say which packet
      * went where and when.
      */
+    /** Keeps the reachability answer next to the last wake attempt, for the settings screen. */
+    private void recordReachability(com.sherook.tvremote.net.Reachability.Status status) {
+        getSharedPreferences("tvremote", MODE_PRIVATE).edit()
+                .putString("last_reachability", com.sherook.tvremote.net.Reachability.describe(status))
+                .apply();
+    }
+
     private void recordWakeAttempt(String mac, String broadcast, String phoneAddress) {
         String stamp = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
                 .format(new java.util.Date());
@@ -1181,6 +1205,15 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                                 }
                                 // A deliberate pick clears a power-off stop and starts one loop.
                                 connection.connect(device.host);
+                                if (com.sherook.tvremote.app.WakePolicy.decide(
+                                        connection.state() == TvConnection.State.READY,
+                                        WakeOnLan.parseMac(device.mac) != null,
+                                        com.sherook.tvremote.app.Appearance.wakeOnLan())
+                                        == com.sherook.tvremote.app.WakePolicy.Action.WAKE) {
+                                    // The set is probably in standby: wake it instead of only
+                                    // showing that it is not reachable.
+                                    wake(device, false);
+                                }
                             }
                         })
                 .show();

@@ -19,6 +19,7 @@ public final class StatusColor {
         switch (state) {
             case READY:
                 return CONNECTED;
+            case WAKING:
             case CONNECTING:
                 return TRYING;
             case FAILED:

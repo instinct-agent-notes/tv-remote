@@ -30,6 +30,10 @@ public final class RemoteClient implements Closeable {
 
     private static final int CONNECT_TIMEOUT_MS = 6000;
     private static final int HANDSHAKE_TIMEOUT_MS = 10000;
+    /** How long a set that is booting from standby gets to finish starting. */
+    private static final int START_WAIT_MS = 60000;
+    /** How often the client nudges a starting set. */
+    private static final int START_NUDGE_MS = 2000;
     private static final int READ_TIMEOUT_MS = 150000;
 
     /** What the TV reported about itself during the handshake. */
@@ -101,6 +105,10 @@ public final class RemoteClient implements Closeable {
     private volatile boolean ready;
     private volatile int audioDeviceId;
     /** When the TV last told us about a text field (field 22) or answered an injected key. */
+    /** True while the TV reports started=false: it is booting, not refusing. */
+    private volatile boolean starting;
+    private volatile long startingSince;
+    private volatile long lastNudge;
     private volatile long textFieldSeenAt;
     private volatile boolean fieldAnnounced;
     /** How long a field announcement counts as current. */
@@ -151,7 +159,7 @@ public final class RemoteClient implements Closeable {
         reader.start();
 
         long deadline = System.currentTimeMillis() + HANDSHAKE_TIMEOUT_MS;
-        while (System.currentTimeMillis() < deadline) {
+        while (true) {
             if (ready && deviceInfo != null) {
                 return deviceInfo;
             }
@@ -161,7 +169,31 @@ public final class RemoteClient implements Closeable {
             if (closed) {
                 throw new IOException("the TV closed the connection during setup");
             }
-            if (!configured && System.currentTimeMillis() > deadline - HANDSHAKE_TIMEOUT_MS + 3000) {
+            long now = System.currentTimeMillis();
+            if (starting) {
+                // The set is booting from standby: its network stack answers before its remote
+                // service is ready. Keep this socket, wait patiently, and nudge it now and then -
+                // closing and reopening the connection every few seconds is what kept a waking TV
+                // from ever finishing.
+                if (now - startingSince > START_WAIT_MS) {
+                    throw new SocketTimeoutException("The TV did not finish starting");
+                }
+                if (now - lastNudge > START_NUDGE_MS) {
+                    lastNudge = now;
+                    sendConfigure(RemoteMessages.CLIENT_FEATURES);
+                }
+                try {
+                    Thread.sleep(100);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("interrupted while the TV was starting", e);
+                }
+                continue;
+            }
+            if (now > deadline) {
+                break;
+            }
+            if (!configured && now > deadline - HANDSHAKE_TIMEOUT_MS + 3000) {
                 // Some builds wait for the client to speak first; nudge them.
                 sendConfigure(RemoteMessages.CLIENT_FEATURES);
             }
@@ -296,6 +328,7 @@ public final class RemoteClient implements Closeable {
             case RemoteMessages.F_START:
                 ProtoLog.add("TV start: started=" + message.started);
                 if (message.started) {
+                    starting = false;
                     ready = true;
                     if (imeOffered) {
                         // Register the phone as an available keyboard once the session is up.
@@ -304,8 +337,17 @@ public final class RemoteClient implements Closeable {
                     if (listener != null) {
                         listener.onReady(deviceInfo);
                     }
-                } else if (listener != null) {
-                    listener.onPower(false);
+                } else {
+                    // started=false: the set is up on the network but its remote service is still
+                    // starting. This is not a failure and must not cost the socket.
+                    if (!starting) {
+                        starting = true;
+                        startingSince = System.currentTimeMillis();
+                        lastNudge = 0;
+                    }
+                    if (listener != null) {
+                        listener.onPower(false);
+                    }
                 }
                 break;
             case RemoteMessages.F_PING_REQUEST:
