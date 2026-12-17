@@ -70,6 +70,10 @@ public final class TvConnection {
     private volatile String detail = "Not connected";
     private volatile Listener listener;
     private volatile boolean closed;
+    private volatile boolean paused;
+    private volatile String lastHost;
+    /** Bumped by every connect, pause and power-off stop, so only the newest loop acts. */
+    private volatile int generation;
 
     public TvConnection(Factory factory) {
         this(factory, new Dispatcher() {
@@ -114,9 +118,22 @@ public final class TvConnection {
     }
 
     public void connect(final String host) {
-        closed = false;
-        // The session object is created here, on the calling thread, so the state and the command
-        // path never disagree about whether a session exists.
+        // One loop at a time, and one session at a time. A powered-off TV used to be hammered with a
+        // new TLS connection every one to four seconds because two loops ran side by side.
+        final int mine;
+        Session previous;
+        synchronized (this) {
+            mine = ++generation;
+            closed = false;
+            paused = false;
+            lastHost = host;
+            previous = session;
+            session = null;
+        }
+        if (previous != null) {
+            // Close the old session before opening a new one.
+            previous.close();
+        }
         final Session created = factory.open(host);
         session = created;
         if (created == null) {
@@ -127,58 +144,118 @@ public final class TvConnection {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                Session current = created;
-                int attempt = 0;
-                while (true) {
-                    attempt++;
-                    if (closed) {
-                        if (current != null) {
-                            current.close();
-                        }
-                        return;
-                    }
-                    try {
-                        ProtocolLog.add("session connect " + host + " (attempt " + attempt + ")");
-                        current.connect();
-                        if (!closed) {
-                            setState(State.READY, "Connected");
-                        }
-                        return;
-                    } catch (Throwable t) {
-                        if (current != null) {
-                            current.close();
-                        }
-                        session = null;
-                        ProtocolLog.add("attempt " + attempt + " failed: " + t);
-                        if (closed) {
-                            return;
-                        }
-                        if (attempt > MAX_ATTEMPTS) {
-                            setState(State.FAILED, describe(t, host));
-                            return;
-                        }
-                        // A set that is asleep, or whose remote service has just closed its port,
-                        // answers nothing for a few seconds and then comes back. Waiting a little
-                        // longer is worth more than telling the user the TV is gone.
-                        setState(State.CONNECTING, retryText(t, attempt + 1, host));
-                        if (!sleep(backoffMillis(attempt))) {
-                            return;
-                        }
-                        if (closed) {
-                            return;
-                        }
-                        current = factory.open(host);
-                        if (current == null) {
-                            if (!closed) {
-                                setState(State.NONE, "Not connected");
-                            }
-                            return;
-                        }
-                        session = current;
-                    }
-                }
+                runAttempts(mine, host, created);
             }
         }, "tv-connection").start();
+    }
+
+    /** The attempts for one connect call, on its own thread. */
+    private void runAttempts(int mine, String host, Session first) {
+        Session current = first;
+        int attempt = 0;
+        while (true) {
+            attempt++;
+            if (!current(mine) || closed) {
+                if (current != null) {
+                    current.close();
+                }
+                return;
+            }
+            try {
+                ProtocolLog.add("session connect " + host + " (attempt " + attempt + ")");
+                current.connect();
+                if (current(mine) && !closed) {
+                    setState(State.READY, "Connected");
+                }
+                return;
+            } catch (Throwable t) {
+                if (current != null) {
+                    current.close();
+                }
+                session = null;
+                ProtocolLog.add("attempt " + attempt + " failed: " + t);
+                if (!current(mine) || closed) {
+                    return;
+                }
+                if (attempt > backoff.length) {
+                    setState(State.FAILED, describe(t, host));
+                    return;
+                }
+                // A set that is off, or whose remote service has just closed its port, answers
+                // nothing for a while. Wait longer each time instead of hammering it, and say what
+                // is happening rather than repeating "not reachable".
+                setState(State.CONNECTING, retryText(t, attempt + 1, host));
+                if (!sleep(backoffMillis(attempt))) {
+                    return;
+                }
+                if (!current(mine) || closed) {
+                    return;
+                }
+                current = factory.open(host);
+                if (current == null) {
+                    if (current(mine)) {
+                        setState(State.NONE, "Not connected");
+                    }
+                    return;
+                }
+                session = current;
+            }
+        }
+    }
+
+    /** True while this loop still owns the connection. */
+    private boolean current(int mine) {
+        return mine == generation && !paused;
+    }
+
+    /**
+     * Stops retrying for now, keeping the last address.
+     *
+     * <p>Called when the screen goes to the background: a phone in a pocket must not keep opening
+     * connections to a TV that is off.
+     */
+    public void pause() {
+        synchronized (this) {
+            paused = true;
+            generation++;
+        }
+        Session current = session;
+        session = null;
+        if (current != null) {
+            current.close();
+        }
+        setState(State.NONE, "Paused while the app is in the background");
+    }
+
+    /** Picks the connection back up, if the app had one. */
+    public void resume() {
+        String host = lastHost;
+        if (host == null) {
+            return;
+        }
+        if (state == State.READY || state == State.CONNECTING) {
+            return;
+        }
+        connect(host);
+    }
+
+    /**
+     * Stops every retry because the TV said it is going off.
+     *
+     * <p>Retrying a set that has just been switched off is pointless and rude to the network; the
+     * power button offers the wake path instead.
+     */
+    public void stopForPowerOff(String message) {
+        synchronized (this) {
+            generation++;
+        }
+        Session current = session;
+        session = null;
+        if (current != null) {
+            current.close();
+        }
+        setState(State.NONE, message == null || message.length() == 0
+                ? "The TV is off" : message);
     }
 
     /** Waits between attempts. Returns false when the thread was interrupted. */
@@ -211,21 +288,21 @@ public final class TvConnection {
     }
 
     /**
-     * How many attempts one connect call makes. The first try is immediate; the rest wait out a set
-     * that is waking up or a service that has not reopened its port yet.
+     * The waits between attempts: one second, doubling to a thirty-second cap.
+     *
+     * <p>Seven attempts span about a minute, which is long enough for a TV that is waking up and
+     * short enough that a set that is simply off is left alone.
      */
-    private static final int MAX_ATTEMPTS = 4;
-
-    private static final long[] BACKOFF_MS = {1200L, 2500L, 4000L};
+    private static final long[] BACKOFF_MS = {1000L, 2000L, 4000L, 8000L, 15000L, 30000L};
 
     private volatile long[] backoff = BACKOFF_MS;
 
     private static String retryText(Throwable cause, int nextAttempt, String host) {
         if (cause instanceof com.sherook.tvremote.net.TvErrors.NoTvServiceException) {
-            return "The TV is not answering at " + host + " yet. Trying again ("
-                    + nextAttempt + " of " + MAX_ATTEMPTS + ")...";
+            return "The TV is not answering at " + host + ". Trying again in "
+                    + (nextAttempt == 2 ? "a second" : "a little longer") + "...";
         }
-        return "Connecting... (attempt " + nextAttempt + " of " + MAX_ATTEMPTS + ")";
+        return "Connecting... (attempt " + nextAttempt + ")";
     }
 
     /** Sends one key press, or says why it could not. */

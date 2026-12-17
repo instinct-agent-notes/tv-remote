@@ -1,6 +1,7 @@
 package com.sherook.tvremote;
 
 import com.sherook.tvremote.app.TvConnection;
+import com.sherook.tvremote.net.TvErrors;
 
 import org.junit.Test;
 
@@ -22,7 +23,7 @@ import static org.junit.Assert.assertTrue;
  */
 public class TvConnectionTest {
     /** A session that never touches a socket. */
-    private static final class FakeSession implements TvConnection.Session {
+    private static class FakeSession implements TvConnection.Session {
         final List<Integer> sent = new ArrayList<Integer>();
         final List<String> texts = new ArrayList<String>();
         final CountDownLatch release = new CountDownLatch(1);
@@ -220,5 +221,138 @@ public class TvConnectionTest {
         assertEquals(ready.state() == TvConnection.State.READY,
                 ready.send(19) == TvConnection.SendResult.SENT);
         assertEquals("Connected", ready.statusText());
+    }
+
+    @Test
+    public void onlyOneSessionIsEverOpen() throws Exception {
+        // His log had two sessions connecting a second apart while a third retried.
+        final List<FakeSession> opened = new ArrayList<FakeSession>();
+        TvConnection connection = new TvConnection(new TvConnection.Factory() {
+            @Override
+            public TvConnection.Session open(String host) {
+                FakeSession session = new FakeSession(false) {
+                    @Override
+                    public void connect() throws IOException {
+                        try {
+                            Thread.sleep(150);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                };
+                opened.add(session);
+                return session;
+            }
+        });
+        connection.connect("192.168.1.6");
+        connection.connect("192.168.1.6");
+        connection.connect("192.168.1.6");
+        awaitState(connection, TvConnection.State.READY);
+        int open = 0;
+        for (FakeSession session : opened) {
+            if (session.open) {
+                open++;
+            }
+        }
+        assertEquals("every earlier session must be closed before a new one opens", 1, open);
+    }
+
+    @Test
+    public void aTvThatSaysItIsGoingOffIsNotRetried() throws Exception {
+        final List<FakeSession> opened = new ArrayList<FakeSession>();
+        TvConnection connection = new TvConnection(new TvConnection.Factory() {
+            @Override
+            public TvConnection.Session open(String host) {
+                FakeSession session = new FakeSession(false);
+                opened.add(session);
+                return session;
+            }
+        });
+        connection.setRetryBackoffMillis(5, 5, 5);
+        connection.connect("192.168.1.6");
+        awaitState(connection, TvConnection.State.READY);
+        connection.stopForPowerOff("The TV is off");
+        assertEquals("The TV is off", connection.statusText());
+        Thread.sleep(150);
+        assertEquals("a set that said it is off must not be retried", 1, opened.size());
+        assertEquals(TvConnection.State.NONE, connection.state());
+    }
+
+    @Test
+    public void aPausedConnectionStopsRetrying() throws Exception {
+        final List<FakeSession> opened = new ArrayList<FakeSession>();
+        TvConnection connection = new TvConnection(new TvConnection.Factory() {
+            @Override
+            public TvConnection.Session open(String host) {
+                FakeSession session = new FakeSession(false);
+                session.connectFailure = new TvErrors.NoTvServiceException("off", null);
+                opened.add(session);
+                return session;
+            }
+        });
+        connection.setRetryBackoffMillis(300, 300, 300);
+        connection.connect("192.168.1.6");
+        Thread.sleep(80);
+        connection.pause();
+        int afterPause = opened.size();
+        Thread.sleep(500);
+        assertEquals("a backgrounded app must not keep retrying", afterPause, opened.size());
+    }
+
+    @Test
+    public void theBackoffGrowsAndIsCapped() throws Exception {
+        // The waits themselves: a second, doubling to a thirty-second cap, seven attempts.
+        long[] expected = {1000L, 2000L, 4000L, 8000L, 15000L, 30000L};
+        java.lang.reflect.Field field = TvConnection.class.getDeclaredField("BACKOFF_MS");
+        field.setAccessible(true);
+        long[] actual = (long[]) field.get(null);
+        assertEquals(expected.length, actual.length);
+        for (int i = 0; i < expected.length; i++) {
+            assertEquals("wait " + i, expected[i], actual[i]);
+        }
+        for (int i = 1; i < actual.length; i++) {
+            assertTrue("each wait must be longer than the one before", actual[i] > actual[i - 1]);
+        }
+        assertTrue("the cap must stay at half a minute", actual[actual.length - 1] <= 30000L);
+    }
+
+    @Test
+    public void aSilentTvSaysItMayBeAsleep() throws Exception {
+        TvConnection connection = new TvConnection(new TvConnection.Factory() {
+            @Override
+            public TvConnection.Session open(String host) {
+                FakeSession silent = new FakeSession(false);
+                silent.connectFailure = new TvErrors.NoTvServiceException(
+                        "Nothing answered on port 6466 at 192.168.1.6", null);
+                return silent;
+            }
+        });
+        connection.setRetryBackoffMillis(5, 5, 5);
+        connection.connect("192.168.1.6");
+        awaitState(connection, TvConnection.State.FAILED);
+        String text = connection.statusText();
+        assertTrue("the message must name the address, got: " + text, text.contains("192.168.1.6"));
+        assertTrue("the message must say the TV may be asleep, got: " + text,
+                text.contains("asleep"));
+    }
+
+    @Test
+    public void aSilentTvIsRetriedBeforeGivingUp() throws Exception {
+        final List<FakeSession> opened = new ArrayList<FakeSession>();
+        TvConnection connection = new TvConnection(new TvConnection.Factory() {
+            @Override
+            public TvConnection.Session open(String host) {
+                FakeSession session = new FakeSession(false);
+                if (opened.size() < 2) {
+                    session.connectFailure = new TvErrors.NoTvServiceException("asleep", null);
+                }
+                opened.add(session);
+                return session;
+            }
+        });
+        connection.setRetryBackoffMillis(5, 5, 5);
+        connection.connect("192.168.1.6");
+        awaitState(connection, TvConnection.State.READY);
+        assertEquals("two silent attempts plus the one that worked", 3, opened.size());
     }
 }

@@ -241,4 +241,38 @@ public class SettingsAndLayoutTest {
                 LayoutSpec.pillWidthDp(SettingsSnapshot.SIZE_LARGE)
                         > LayoutSpec.pillWidthDp(SettingsSnapshot.SIZE_SMALL));
     }
+
+    @Test
+    public void theWholeColumnFitsTheScreen() {
+        // The volume pill ran off the bottom edge of a real phone. Every row the screen can show is
+        // budgeted here, so no aspect ratio can push a control past the edge.
+        com.sherook.tvremote.app.SettingsSnapshot settings =
+                com.sherook.tvremote.app.SettingsSnapshot.defaults();
+        int[][] screens = {{360, 640}, {360, 720}, {411, 892}, {411, 731}, {480, 800}};
+        for (int[] screen : screens) {
+            int width = screen[0];
+            int height = screen[1];
+            int bottom = com.sherook.tvremote.app.LayoutSpec.bottomRowHeightDp(width, height, settings);
+            int ring = com.sherook.tvremote.app.LayoutSpec.ringSizeDp(width, height, settings);
+            int fixed = com.sherook.tvremote.app.LayoutSpec.TOP_BAR_DP
+                    + com.sherook.tvremote.app.LayoutSpec.STATUS_DP
+                    + com.sherook.tvremote.app.LayoutSpec.OUTER_PADDING_DP
+                    + bottom;
+            if (settings.mediaRow) {
+                fixed += com.sherook.tvremote.app.LayoutSpec.mediaRowHeightDp(width, settings);
+            }
+            if (settings.pageDots) {
+                fixed += com.sherook.tvremote.app.LayoutSpec.PAGE_DOTS_DP;
+            }
+            assertTrue("the column must fit " + width + "x" + height + " (needs "
+                    + (fixed + ring) + ")", fixed + ring <= height);
+            int pill = com.sherook.tvremote.app.LayoutSpec.pillHeightDp(bottom,
+                    settings.buttonSize);
+            assertTrue("a pill must fit its row on " + width + "x" + height,
+                    pill + 28 <= bottom);
+            int button = com.sherook.tvremote.app.LayoutSpec.gridButtonDp(width, bottom, settings);
+            assertTrue("a grid button must stay tappable on " + width + "x" + height,
+                    button >= 26);
+        }
+    }
 }

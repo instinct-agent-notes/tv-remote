@@ -163,7 +163,16 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         }
         FrameLayout shell = new FrameLayout(this);
         shell.setBackgroundColor(Ui.BACKGROUND);
-        shell.addView(root, new FrameLayout.LayoutParams(
+        // The column is budgeted to fit (see LayoutSpec.ringSizeDp), and this is the last line of
+        // defence: on a screen too short for the whole remote, the screen scrolls instead of cutting
+        // the volume pill off at the bottom edge.
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.addView(root, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        shell.addView(scroll, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // The banner is pinned over the screen, not inserted into it: turning connectivity on and
@@ -306,11 +315,18 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         statusLabel.setTextColor(Ui.TEXT_DIM);
         statusLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         statusLabel.setGravity(Gravity.CENTER);
-        statusLabel.setSingleLine(true);
+        // Wrapping, not singleLine: a centred single line wider than the screen is cut off at both
+        // edges, and "The TV is not reachable..." lost its first characters on a real phone.
+        statusLabel.setSingleLine(false);
+        statusLabel.setMaxLines(2);
+        statusLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        statusLabel.setHorizontallyScrolling(false);
+        statusLabel.setPadding(Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4));
         Ui.applyFont(statusLabel);
         statusLabel.setText(connection.statusText());
         statusLabel.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 22)));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this,
+                com.sherook.tvremote.app.LayoutSpec.STATUS_DP)));
         return statusLabel;
     }
 
@@ -454,22 +470,18 @@ public class MainActivity extends Activity implements TvConnection.Listener {
      * short one it shrinks so nothing collides.
      */
     private int ringSizeDp() {
-        int heightDp = getResources().getConfiguration().screenHeightDp;
-        com.sherook.tvremote.app.SettingsSnapshot snapshot =
-                com.sherook.tvremote.app.Appearance.snapshot();
-        int width = screenWidthDp();
-        int fixed = 56 + 22 + Ui.dp(this, 0) + 24;   // top bar, status line, outer padding
-        fixed += com.sherook.tvremote.app.LayoutSpec.bottomRowHeightDp(width, snapshot);
-        if (snapshot.mediaRow) {
-            fixed += com.sherook.tvremote.app.LayoutSpec.mediaRowHeightDp(width, snapshot);
-        }
-        if (snapshot.pageDots) {
-            fixed += 40;
-        }
-        int available = heightDp - fixed;
-        // The disc may never touch the screen edge: leave a real gap on both sides.
-        int byWidth = width - 2 * com.sherook.tvremote.app.LayoutSpec.SIDE_PADDING_DP - 16;
-        return Math.max(170, Math.min(340, Math.min(available, byWidth)));
+        return com.sherook.tvremote.app.LayoutSpec.ringSizeDp(screenWidthDp(), screenHeightDp(),
+                com.sherook.tvremote.app.Appearance.snapshot());
+    }
+
+    private int screenHeightDp() {
+        return getResources().getConfiguration().screenHeightDp;
+    }
+
+    /** The bottom row's height on this screen: capped so the pill can never run off the edge. */
+    private int bottomRowHeightDp() {
+        return com.sherook.tvremote.app.LayoutSpec.bottomRowHeightDp(screenWidthDp(),
+                screenHeightDp(), com.sherook.tvremote.app.Appearance.snapshot());
     }
 
     private int screenWidthDp() {
@@ -541,9 +553,7 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                Ui.dp(this, com.sherook.tvremote.app.LayoutSpec.bottomRowHeightDp(
-                        screenWidthDp(), com.sherook.tvremote.app.Appearance.snapshot()))));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, bottomRowHeightDp())));
 
         if (com.sherook.tvremote.app.Appearance.showChannelPill()) {
             row.addView(verticalPill(true));
@@ -574,10 +584,10 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         return row;
     }
 
-    /** Keeps every button tappable at the densest layout: never below 38dp. */
+    /** Keeps every button tappable at the densest layout: never below 26dp, never past the row. */
     private int buttonSizeDp(int perRow) {
         return com.sherook.tvremote.app.LayoutSpec.gridButtonDp(
-                getResources().getConfiguration().screenWidthDp,
+                getResources().getConfiguration().screenWidthDp, bottomRowHeightDp(),
                 com.sherook.tvremote.app.Appearance.snapshot());
     }
 
@@ -615,9 +625,11 @@ public class MainActivity extends Activity implements TvConnection.Listener {
     private View verticalPill(boolean channel) {
         FrameLayout frame = new FrameLayout(this);
         String size = com.sherook.tvremote.app.Appearance.buttonSize();
+        int pillHeightDp = com.sherook.tvremote.app.LayoutSpec.pillHeightDp(
+                bottomRowHeightDp(), size);
         frame.setLayoutParams(new LinearLayout.LayoutParams(
                 Ui.dp(this, com.sherook.tvremote.app.LayoutSpec.pillWidthDp(size)),
-                Ui.dp(this, com.sherook.tvremote.app.LayoutSpec.pillHeightDp(size))));
+                Ui.dp(this, pillHeightDp)));
         if (!channel) {
             volumeFill = new VolumeFillView(this);
             frame.addView(volumeFill, new FrameLayout.LayoutParams(
@@ -754,8 +766,12 @@ public class MainActivity extends Activity implements TvConnection.Listener {
 
     // ---------------------------------------------------------------- wake on LAN
 
+    /** When the power key was last pressed, so a dropped session is read as "the TV went off". */
+    private long powerPressedAt;
+
     private void powerPressed() {
         TvStore.Device last = store.lastDevice();
+        powerPressedAt = android.os.SystemClock.elapsedRealtime();
         boolean unreachable = connection.state() == TvConnection.State.FAILED
                 || connection.state() == TvConnection.State.NONE;
         if (com.sherook.tvremote.app.Appearance.wakeOnLan() && unreachable && last != null) {
@@ -774,12 +790,13 @@ public class MainActivity extends Activity implements TvConnection.Listener {
     private void wake(final TvStore.Device device, boolean announce) {
         byte[] mac = WakeOnLan.parseMac(device.mac);
         if (mac == null) {
+            // Nothing valid to send. Say exactly that, rather than pretending to try.
             if (announce) {
                 new AlertDialog.Builder(this)
-                        .setTitle("No MAC address")
-                        .setMessage("Wake on LAN needs the TV's MAC address. It is normally saved "
-                                + "when you pair; if this TV was paired before 1.2, add it in "
-                                + "Settings > Power on.")
+                        .setTitle("No valid MAC address")
+                        .setMessage("A wake packet needs the TV's six-byte MAC address, and this "
+                                + "phone does not have one for it. It is read from the network "
+                                + "while the TV is on; you can also type it in Settings > Power on.")
                         .setPositiveButton("OK", null)
                         .show();
             }
@@ -805,7 +822,8 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                 : WakeOnLan.broadcastFor(phone[0], Integer.parseInt(phone[1]));
         waking = true;
         if (statusLabel != null) {
-            statusLabel.setText("Waking the TV...");
+            statusLabel.setText("Wake packet sent to " + WakeOnLan.formatMac(mac)
+                    + ". Waiting for the TV...");
         }
         if (connectedDot != null) {
             connectedDot.setBackground(Ui.circle(StatusColor.TRYING));
@@ -834,8 +852,10 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                     public void run() {
                         waking = false;
                         if (statusLabel != null && connection.state() != TvConnection.State.READY) {
-                            statusLabel.setText("The TV did not wake. Check its wake setting and "
-                                    + "that it is on the same Wi-Fi.");
+                            // Three different truths, three different sentences: a packet went out
+                            // and nothing answered, which is not the same as having nothing to send.
+                            statusLabel.setText("A wake packet was sent, but the TV did not "
+                                    + "answer. Its wake-on-LAN setting may be off.");
                         }
                     }
                 });
@@ -921,6 +941,20 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         }
         if (connectedDot != null) {
             connectedDot.setBackground(Ui.circle(StatusColor.forState(state)));
+        }
+        boolean justPoweredOff = powerPressedAt > 0
+                && android.os.SystemClock.elapsedRealtime() - powerPressedAt < 20000;
+        if ((state == TvConnection.State.NONE || state == TvConnection.State.FAILED)
+                && justPoweredOff && !waking) {
+            // The TV answered the power key and then dropped the connection: it is off. Retrying a
+            // set that is off is pointless, so stop and offer the wake path instead.
+            powerPressedAt = 0;
+            connection.stopForPowerOff("The TV is off. Press power again to wake it.");
+            TvStore.Device device = store.lastDevice();
+            if (device != null && com.sherook.tvremote.app.Appearance.wakeOnLan()) {
+                wake(device, false);
+            }
+            return;
         }
         if (state == TvConnection.State.FAILED && hostRefreshes < 2) {
             refreshHost();
@@ -1152,8 +1186,43 @@ public class MainActivity extends Activity implements TvConnection.Listener {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        // A phone in a pocket must not keep opening connections to a TV that is off.
+        try {
+            connection.pause();
+        } catch (Throwable ignored) {
+            // leaving anyway
+        }
+    }
+
+    /** Reads the TV's real MAC from the phone's neighbour table while it is reachable. */
+    private void learnMac(final TvStore.Device device) {
+        if (device == null) {
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String mac = com.sherook.tvremote.net.ArpTable.lookup(device.host);
+                if (mac == null || mac.equals(device.mac)) {
+                    return;
+                }
+                store.remember(device.withMac(mac));
+                CrashLog.log("learned the TV MAC from the network: " + mac);
+            }
+        }, "tv-mac").start();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        try {
+            connection.resume();
+        } catch (Throwable ignored) {
+            // nothing to resume
+        }
+        learnMac(store.lastDevice());
         if (builtRevision != com.sherook.tvremote.app.Appearance.revision()) {
             Ui.refresh(this);
             render();

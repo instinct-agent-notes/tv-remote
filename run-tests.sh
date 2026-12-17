@@ -32,4 +32,5 @@ java -cp "build/classes:build/test-classes:src/test/resources:libs/junit-4.13.2.
   com.sherook.tvremote.WakeOnLanTest \
   com.sherook.tvremote.DeviceMatchTest \
   com.sherook.tvremote.TeardownTest \
-  com.sherook.tvremote.PairingFlowTest
+  com.sherook.tvremote.PairingFlowTest \
+  com.sherook.tvremote.ArpTableTest

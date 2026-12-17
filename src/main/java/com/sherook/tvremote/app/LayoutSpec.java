@@ -32,6 +32,16 @@ public final class LayoutSpec {
     public static final int GAP_DP = 8;
     public static final int BOTTOM_ROW_MIN_DP = 196;
 
+    /** The fixed rows above and below the ring, in dp, so the whole column can be budgeted. */
+    public static final int TOP_BAR_DP = 56;
+    /** Two lines: a status message may wrap, and clipping it is worse than a taller row. */
+    public static final int STATUS_DP = 40;
+    public static final int PAGE_DOTS_DP = 40;
+    /** The outer padding, top and bottom together. */
+    public static final int OUTER_PADDING_DP = 24;
+    public static final int RING_MIN_DP = 140;
+    public static final int RING_MAX_DP = 340;
+
     private LayoutSpec() {
     }
 
@@ -133,6 +143,57 @@ public final class LayoutSpec {
         int grid = rows * size + (rows - 1) * 10 + 16;
         int pills = pillHeightDp(settings.buttonSize) + 28;
         return Math.max(BOTTOM_ROW_MIN_DP, Math.max(grid, pills));
+    }
+
+    /**
+     * The bottom row's height on a screen of this height.
+     *
+     * <p>A short screen cannot give the row its full wish without pushing the volume pill past the
+     * bottom edge, which is what a real phone did. The row is capped at a share of the screen and the
+     * pills inside it shrink with it; the ring above takes what is left.
+     */
+    public static int bottomRowHeightDp(int screenWidthDp, int screenHeightDp,
+            SettingsSnapshot settings) {
+        int desired = bottomRowHeightDp(screenWidthDp, settings);
+        int budget = Math.max(140, Math.round(screenHeightDp * 0.40f));
+        return Math.min(desired, budget);
+    }
+
+    /** A pill never grows past its row: the row's height minus its own margins. */
+    public static int pillHeightDp(int rowHeightDp, String size) {
+        return Math.max(96, Math.min(pillHeightDp(size), rowHeightDp - 28));
+    }
+
+    /**
+     * The size of one bottom-grid button on a screen of this height, so the rows fit the row.
+     *
+     * <p>The width decides the size first; this only ever shrinks it, never grows it.
+     */
+    public static int gridButtonDp(int screenWidthDp, int rowHeightDp, SettingsSnapshot settings) {
+        int byWidth = gridButtonDp(screenWidthDp, settings);
+        int rows = gridRows(screenWidthDp, settings);
+        int byHeight = (rowHeightDp - 16 - (rows - 1) * 10) / Math.max(1, rows);
+        return Math.max(26, Math.min(byWidth, byHeight));
+    }
+
+    /**
+     * The D-pad ring, sized so the whole column fits the screen.
+     *
+     * <p>This is the one place that answers "how much room is left", so the status line, the bottom
+     * row and the ring cannot each claim the same pixels.
+     */
+    public static int ringSizeDp(int screenWidthDp, int screenHeightDp, SettingsSnapshot settings) {
+        int fixed = TOP_BAR_DP + STATUS_DP + OUTER_PADDING_DP
+                + bottomRowHeightDp(screenWidthDp, screenHeightDp, settings);
+        if (settings.mediaRow) {
+            fixed += mediaRowHeightDp(screenWidthDp, settings);
+        }
+        if (settings.pageDots) {
+            fixed += PAGE_DOTS_DP;
+        }
+        int available = screenHeightDp - fixed;
+        int byWidth = screenWidthDp - 2 * SIDE_PADDING_DP - 16;
+        return Math.max(RING_MIN_DP, Math.min(RING_MAX_DP, Math.min(available, byWidth)));
     }
 
     /** Where the bottom row's content may start and end on screen, in dp. */

@@ -308,6 +308,12 @@ public final class RemoteClient implements Closeable {
                     listener.onVolume(message.volumeLevel, message.volumeMax, message.volumeMuted);
                 }
                 break;
+            case RemoteMessages.F_IME_KEY_INJECT:
+            case RemoteMessages.F_IME_BATCH_EDIT:
+                // Field 20 (and 21) are the input-method messages this client sends to the TV. Some
+                // sets echo the last one back. Nothing to do with an echo, and logging it as
+                // "unhandled" on every connection was noise.
+                break;
             default:
                 ProtoLog.add("TV sent unhandled field " + message.field);
                 break;

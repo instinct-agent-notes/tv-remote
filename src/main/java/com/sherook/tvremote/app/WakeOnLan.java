@@ -14,6 +14,8 @@ import java.net.InetAddress;
  */
 public final class WakeOnLan {
     public static final int PORT = 9;
+    /** The second port a magic packet is conventionally sent to. */
+    public static final int PORT_ALT = 7;
     private static final int REPEATS = 16;
 
     private WakeOnLan() {
@@ -147,6 +149,8 @@ public final class WakeOnLan {
                     socket.setBroadcast(true);
                     socket.send(new DatagramPacket(packet, packet.length,
                             InetAddress.getByName(target), PORT));
+                    socket.send(new DatagramPacket(packet, packet.length,
+                            InetAddress.getByName(target), PORT_ALT));
                     sentAny = true;
                 } catch (IOException e) {
                     // A blocked broadcast is the normal failure here; try the next target.

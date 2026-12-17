@@ -31,7 +31,22 @@ The crash on the pairing screen, and a TV that stops answering.
 - **Connecting retries with backoff** (1.2 s, 2.5 s, 4 s) before saying the TV is unreachable, and says
   it may be asleep rather than that it is gone.
 - **A rejected code asks the TV for a new one** and keeps the code screen up.
-- 113 tests pass, including the pairing flow driven through probe OK, pairing started, then a silent
+- **Fixed: the status line was clipped.** It was one centred line, so a message wider than the screen
+  lost its first characters. It now wraps to two lines inside the screen padding.
+- **Fixed: the volume pill ran past the bottom edge.** The whole column is budgeted in one place
+  (`LayoutSpec.ringSizeDp`): the bottom row is capped at a share of the screen, the pills and grid
+  buttons shrink with it, and the screen scrolls rather than cutting a control off. Checked at
+  360x640, 360x720, 411x731, 411x892 and 480x800.
+- **Wake on LAN uses a real MAC.** A description is no longer accepted as one; the MAC is read from
+  the phone's neighbour table after the TV answers (or typed in Settings), and the packet goes to
+  ports 9 and 7. The messages now separate "wake packet sent, waiting", "no valid MAC to send to" and
+  "sent, but the TV did not answer".
+- **No more retry storm against a TV that is off.** The reconnect backoff is one second doubling to a
+  thirty-second cap, seven attempts in about a minute; retries stop while the app is in the background
+  and the moment the TV goes off after a power press, which now offers the wake path instead.
+- **One session at a time.** A second connect closes the first session before opening a new one.
+- **Field 20 is no longer logged as unhandled**: it is the input-method message the TV echoes back.
+- 123 tests pass, including the pairing flow driven through probe OK, pairing started, then a silent
   probe with the session still open, and a set that advertises a name and no usable MAC. Not verified
   on real hardware: no phone or TV here.
 
