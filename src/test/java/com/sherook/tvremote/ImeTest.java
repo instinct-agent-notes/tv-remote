@@ -31,7 +31,7 @@ public class ImeTest {
 
     @Test
     public void keyInjectAsksTheTvForAKeyboardOnFieldTwenty() throws IOException {
-        byte[] message = RemoteMessages.imeKeyInject(7, "hello", 5, 5, "Search");
+        byte[] message = RemoteMessages.imeKeyInject(7, 2, "hello", 5, 5, "Search");
 
         Cursor inject = payload(message, RemoteMessages.F_IME_KEY_INJECT);
         assertEquals(20, RemoteMessages.F_IME_KEY_INJECT);
@@ -49,18 +49,44 @@ public class ImeTest {
 
         assertEquals(2, inject.nextField());
         Cursor status = inject.readMessage();
+        // The TV's own counters are echoed back: ime_counter, then field_counter, then the text.
         assertEquals(1, status.nextField());
         assertEquals(7, status.readInt());
         assertEquals(2, status.nextField());
-        assertEquals("hello", status.readString());
+        assertEquals(2, status.readInt());
         assertEquals(3, status.nextField());
-        assertEquals(5, status.readInt());
+        assertEquals("hello", status.readString());
         assertEquals(4, status.nextField());
+        assertEquals(5, status.readInt());
+        assertEquals(5, status.nextField());
         assertEquals(5, status.readInt());
         assertEquals(6, status.nextField());
         assertEquals("Search", status.readString());
         assertFalse(status.hasMore());
         assertFalse(inject.hasMore());
+    }
+
+    @Test
+    public void aMismatchedCounterIsDroppedAndAMatchedOneGoesThrough() throws Exception {
+        // What the TV sends: an edit with its counters, which the app must echo back.
+        byte[] fromTv = RemoteMessages.imeBatchEdit(4, 9, "hel", 3, 3);
+        RemoteMessages.Parsed parsed = RemoteMessages.parse(fromTv);
+        assertEquals(RemoteMessages.F_IME_BATCH_EDIT, parsed.field);
+        assertTrue(parsed.hasImeCounters);
+        assertEquals(4, parsed.imeCounter);
+        assertEquals(9, parsed.imeFieldCounter);
+
+        com.sherook.tvremote.app.ImeState state = new com.sherook.tvremote.app.ImeState();
+        assertTrue("the first message adopts the TV's counters", state.accept(4, 9));
+        assertFalse("a late, older edit is refused", state.accept(2, 9));
+
+        byte[] inject = RemoteMessages.imeKeyInject(state.nextImeCounter(), state.fieldCounter(),
+                "l", 4, 4, "TV Remote");
+        RemoteMessages.Parsed sent = RemoteMessages.parse(inject);
+        assertEquals(RemoteMessages.F_IME_KEY_INJECT, sent.field);
+        assertEquals(5, sent.imeCounter);
+        assertEquals(9, sent.imeFieldCounter);
+        assertEquals("l", sent.textFieldValue);
     }
 
     @Test

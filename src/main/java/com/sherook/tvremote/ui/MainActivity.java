@@ -716,6 +716,11 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         textFieldLabel = label;
         if (textSheet != null && textSheet.isShowing()) {
             textSheet.updateState(focused, label);
+        } else if (focused && com.sherook.tvremote.app.Appearance.keyboardOpensAutomatically()
+                && com.sherook.tvremote.app.Appearance.typeOnTv()) {
+            // The TV announced a text field: open the typing sheet on its own, which is what a user
+            // expects when they tap a search box on the TV.
+            openTextSheet();
         }
     }
 

@@ -171,11 +171,24 @@ public final class RemoteMessages {
      * is counter_field(1), value(2), start(3), end(4), int5(5), label(6).
      */
     public static byte[] imeKeyInject(int counter, String value, int start, int end, String label) {
+        return imeKeyInject(counter, 0, value, start, end, label);
+    }
+
+    /**
+     * RemoteImeKeyInject with the TV's own counters echoed back.
+     *
+     * <p>Android TV's IME is counter based: the set sends RemoteImeBatchEdit with an ime_counter and
+     * a field_counter, and it silently drops any injection whose counters do not match what it last
+     * sent. Starting at zero and never reading the TV's message is why typing never appeared.
+     */
+    public static byte[] imeKeyInject(int counter, int fieldCounter, String value, int start,
+            int end, String label) {
         byte[] status = Proto.build(out -> {
             Proto.writeInt(out, 1, counter);
-            Proto.writeString(out, 2, value == null ? "" : value);
-            Proto.writeInt(out, 3, start);
-            Proto.writeInt(out, 4, end);
+            Proto.writeInt(out, 2, fieldCounter);
+            Proto.writeString(out, 3, value == null ? "" : value);
+            Proto.writeInt(out, 4, start);
+            Proto.writeInt(out, 5, end);
             if (label != null && label.length() > 0) {
                 Proto.writeString(out, 6, label);
             }
@@ -245,6 +258,10 @@ public final class RemoteMessages {
         public boolean hasError;
         /** Text field state from a RemoteImeShowRequest. */
         public boolean hasTextField;
+        /** IME counters from the TV's field 20/21 messages; a mismatched counter is dropped by the TV. */
+        public int imeCounter;
+        public int imeFieldCounter;
+        public boolean hasImeCounters;
         public int textFieldCounter;
         public String textFieldValue;
         public String textFieldLabel;
@@ -294,6 +311,63 @@ public final class RemoteMessages {
                         } else {
                             inject.skip();
                         }
+                    }
+                    break;
+                }
+                case F_IME_KEY_INJECT:
+                case F_IME_BATCH_EDIT: {
+                    Cursor ime = cursor.readMessage();
+                    while (ime.hasMore()) {
+                        int f = ime.nextField();
+                        if (f == 1) {
+                            parsed.imeCounter = ime.readInt();
+                            parsed.hasImeCounters = true;
+                        } else if (f == 2) {
+                            // Either the field counter, or (in the key-inject form) a status message.
+                            if (parsed.field == F_IME_KEY_INJECT) {
+                                Cursor maybeStatus = ime.readMessage();
+                                while (maybeStatus.hasMore()) {
+                                    int g = maybeStatus.nextField();
+                                    if (g == 1) {
+                                        parsed.imeCounter = maybeStatus.readInt();
+                                        parsed.hasImeCounters = true;
+                                    } else if (g == 2) {
+                                        parsed.imeFieldCounter = maybeStatus.readInt();
+                                    } else if (g == 3) {
+                                        parsed.textFieldValue = maybeStatus.readString();
+                                    } else {
+                                        maybeStatus.skip();
+                                    }
+                                }
+                            } else {
+                                parsed.imeFieldCounter = ime.readInt();
+                                parsed.hasImeCounters = true;
+                            }
+                        } else if (f == 3) {
+                            Cursor edit = ime.readMessage();
+                            while (edit.hasMore()) {
+                                int g = edit.nextField();
+                                if (g == 2) {
+                                    Cursor status = edit.readMessage();
+                                    while (status.hasMore()) {
+                                        int h = status.nextField();
+                                        if (h == 3) {
+                                            parsed.textFieldValue = status.readString();
+                                        } else {
+                                            status.skip();
+                                        }
+                                    }
+                                } else {
+                                    edit.skip();
+                                }
+                            }
+                        } else {
+                            ime.skip();
+                        }
+                    }
+                    if (parsed.hasImeCounters) {
+                        parsed.hasTextField = true;
+                        parsed.textFieldCounter = parsed.imeFieldCounter;
                     }
                     break;
                 }

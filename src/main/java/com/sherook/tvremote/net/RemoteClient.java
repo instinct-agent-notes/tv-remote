@@ -105,6 +105,8 @@ public final class RemoteClient implements Closeable {
     private volatile boolean ready;
     private volatile int audioDeviceId;
     /** When the TV last told us about a text field (field 22) or answered an injected key. */
+    /** The TV's IME counters: every injection must echo them or the set drops the text. */
+    private final com.sherook.tvremote.app.ImeState ime = new com.sherook.tvremote.app.ImeState();
     /** True while the TV reports started=false: it is booting, not refusing. */
     private volatile boolean starting;
     private volatile long startingSince;
@@ -153,6 +155,9 @@ public final class RemoteClient implements Closeable {
         input = socket.getInputStream();
         output = socket.getOutputStream();
         closed = false;
+        ime.reset();
+        imeCounter = 0;
+        textFieldCounter = 0;
 
         reader = new Thread(this::readLoop, "tv-remote-reader");
         reader.setDaemon(true);
@@ -267,9 +272,8 @@ public final class RemoteClient implements Closeable {
         if (text == null || text.length() == 0) {
             return;
         }
-        imeCounter++;
-        send(RemoteMessages.imeKeyInject(imeCounter, text, text.length(), text.length(),
-                "TV Remote"));
+        send(RemoteMessages.imeKeyInject(ime.nextImeCounter(), ime.fieldCounter(), text,
+                text.length(), text.length(), "TV Remote"));
     }
 
     /** True when the TV has told us it has a field open recently. */
@@ -285,15 +289,14 @@ public final class RemoteClient implements Closeable {
 
     public void sendText(String text) throws IOException {
         String value = text == null ? "" : text;
-        imeCounter++;
-        send(RemoteMessages.imeBatchEdit(imeCounter, textFieldCounter, value, value.length(),
-                value.length()));
+        send(RemoteMessages.imeBatchEdit(ime.nextImeCounter(), ime.fieldCounter(), value,
+                value.length(), value.length()));
     }
 
     /** Registers the phone as an available keyboard. Harmless if the TV ignores it. */
     public void sendImeKeyInject() throws IOException {
-        imeCounter++;
-        send(RemoteMessages.imeKeyInject(imeCounter, "", 0, 0, "TV Remote"));
+        send(RemoteMessages.imeKeyInject(ime.nextImeCounter(), ime.fieldCounter(), "", 0, 0,
+                "TV Remote"));
     }
 
     private void handle(byte[] frame) throws IOException {
@@ -383,17 +386,27 @@ public final class RemoteClient implements Closeable {
                 }
                 break;
             case RemoteMessages.F_IME_KEY_INJECT:
-            case RemoteMessages.F_IME_BATCH_EDIT:
-                // Field 20 is the IME channel talking back: the set acknowledges the injected key
-                // (43 bytes in his log) or reports the state of its field. Treat it as proof that
-                // the TV has a live text field, which is what the UI needs to stop saying "open a
-                // text field first", and stop logging it as unhandled on every connection.
+            case RemoteMessages.F_IME_BATCH_EDIT: {
+                // Field 20 carries the set's IME counters. Echoing them is what makes the TV accept
+                // the text: an injection with a stale counter is dropped without a word.
+                boolean current = !message.hasImeCounters
+                        || ime.accept(message.imeCounter, message.imeFieldCounter);
+                if (!current) {
+                    ProtoLog.add("TV sent an older IME edit; counters kept at " + ime.imeCounter()
+                            + "/" + ime.fieldCounter());
+                    break;
+                }
+                textFieldCounter = ime.fieldCounter();
                 textFieldSeenAt = System.currentTimeMillis();
-                if (imeListener != null && !fieldAnnounced) {
-                    fieldAnnounced = true;
+                ProtoLog.add("TV IME edit: counters " + ime.imeCounter() + "/" + ime.fieldCounter()
+                        + (message.textFieldValue == null ? ""
+                                : " value=\"" + message.textFieldValue + "\""));
+                if (imeListener != null) {
+                    // The set announced its field: this is the moment the typing sheet can open.
                     imeListener.onTextField(true, null);
                 }
                 break;
+            }
             default:
                 ProtoLog.add("TV sent unhandled field " + message.field);
                 break;

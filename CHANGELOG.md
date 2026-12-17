@@ -23,6 +23,11 @@ The power button turns the TV on from a cold start, and a booting TV is waited f
   the wake test screen.
 - **The version sent to the TV is the real one.** RemoteConfigure used to report a hardcoded 1.2.0;
   it now reports the installed package version, so logs and the TV agree.
+- **Typing follows the TV's IME counters.** The set sends its `ime_counter` and `field_counter` in
+  field 20; the app now parses them, echoes them back in every injection and increments the counter,
+  and refuses an older edit rather than moving the counters backwards. A mismatched counter is why
+  typed text never appeared. The typing sheet also opens by itself when the TV announces a field, and
+  the commit button flushes what is owed and sends Enter.
 - Not in this build: the in-app What's new and How it works screens, and the review findings.
 
 ## 1.2.3 - versionCode 27
