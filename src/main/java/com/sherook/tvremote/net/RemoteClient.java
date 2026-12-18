@@ -30,10 +30,6 @@ public final class RemoteClient implements Closeable {
 
     private static final int CONNECT_TIMEOUT_MS = 6000;
     private static final int HANDSHAKE_TIMEOUT_MS = 10000;
-    /** How long a set that is booting from standby gets to finish starting. */
-    private static final int START_WAIT_MS = 60000;
-    /** How often the client nudges a starting set. */
-    private static final int START_NUDGE_MS = 2000;
     private static final int READ_TIMEOUT_MS = 150000;
 
     /** What the TV reported about itself during the handshake. */
@@ -105,12 +101,6 @@ public final class RemoteClient implements Closeable {
     private volatile boolean ready;
     private volatile int audioDeviceId;
     /** When the TV last told us about a text field (field 22) or answered an injected key. */
-    /** The TV's IME counters: every injection must echo them or the set drops the text. */
-    private final com.sherook.tvremote.app.ImeState ime = new com.sherook.tvremote.app.ImeState();
-    /** True while the TV reports started=false: it is booting, not refusing. */
-    private volatile boolean starting;
-    private volatile long startingSince;
-    private volatile long lastNudge;
     private volatile long textFieldSeenAt;
     private volatile boolean fieldAnnounced;
     /** How long a field announcement counts as current. */
@@ -155,16 +145,13 @@ public final class RemoteClient implements Closeable {
         input = socket.getInputStream();
         output = socket.getOutputStream();
         closed = false;
-        ime.reset();
-        imeCounter = 0;
-        textFieldCounter = 0;
 
         reader = new Thread(this::readLoop, "tv-remote-reader");
         reader.setDaemon(true);
         reader.start();
 
         long deadline = System.currentTimeMillis() + HANDSHAKE_TIMEOUT_MS;
-        while (true) {
+        while (System.currentTimeMillis() < deadline) {
             if (ready && deviceInfo != null) {
                 return deviceInfo;
             }
@@ -174,31 +161,7 @@ public final class RemoteClient implements Closeable {
             if (closed) {
                 throw new IOException("the TV closed the connection during setup");
             }
-            long now = System.currentTimeMillis();
-            if (starting) {
-                // The set is booting from standby: its network stack answers before its remote
-                // service is ready. Keep this socket, wait patiently, and nudge it now and then -
-                // closing and reopening the connection every few seconds is what kept a waking TV
-                // from ever finishing.
-                if (now - startingSince > START_WAIT_MS) {
-                    throw new SocketTimeoutException("The TV did not finish starting");
-                }
-                if (now - lastNudge > START_NUDGE_MS) {
-                    lastNudge = now;
-                    sendConfigure(RemoteMessages.CLIENT_FEATURES);
-                }
-                try {
-                    Thread.sleep(100);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new IOException("interrupted while the TV was starting", e);
-                }
-                continue;
-            }
-            if (now > deadline) {
-                break;
-            }
-            if (!configured && now > deadline - HANDSHAKE_TIMEOUT_MS + 3000) {
+            if (!configured && System.currentTimeMillis() > deadline - HANDSHAKE_TIMEOUT_MS + 3000) {
                 // Some builds wait for the client to speak first; nudge them.
                 sendConfigure(RemoteMessages.CLIENT_FEATURES);
             }
@@ -272,8 +235,9 @@ public final class RemoteClient implements Closeable {
         if (text == null || text.length() == 0) {
             return;
         }
-        send(RemoteMessages.imeKeyInject(ime.nextImeCounter(), ime.fieldCounter(), text,
-                text.length(), text.length(), "TV Remote"));
+        imeCounter++;
+        send(RemoteMessages.imeKeyInject(imeCounter, text, text.length(), text.length(),
+                "TV Remote"));
     }
 
     /** True when the TV has told us it has a field open recently. */
@@ -289,14 +253,15 @@ public final class RemoteClient implements Closeable {
 
     public void sendText(String text) throws IOException {
         String value = text == null ? "" : text;
-        send(RemoteMessages.imeBatchEdit(ime.nextImeCounter(), ime.fieldCounter(), value,
-                value.length(), value.length()));
+        imeCounter++;
+        send(RemoteMessages.imeBatchEdit(imeCounter, textFieldCounter, value, value.length(),
+                value.length()));
     }
 
     /** Registers the phone as an available keyboard. Harmless if the TV ignores it. */
     public void sendImeKeyInject() throws IOException {
-        send(RemoteMessages.imeKeyInject(ime.nextImeCounter(), ime.fieldCounter(), "", 0, 0,
-                "TV Remote"));
+        imeCounter++;
+        send(RemoteMessages.imeKeyInject(imeCounter, "", 0, 0, "TV Remote"));
     }
 
     private void handle(byte[] frame) throws IOException {
@@ -331,7 +296,6 @@ public final class RemoteClient implements Closeable {
             case RemoteMessages.F_START:
                 ProtoLog.add("TV start: started=" + message.started);
                 if (message.started) {
-                    starting = false;
                     ready = true;
                     if (imeOffered) {
                         // Register the phone as an available keyboard once the session is up.
@@ -340,17 +304,8 @@ public final class RemoteClient implements Closeable {
                     if (listener != null) {
                         listener.onReady(deviceInfo);
                     }
-                } else {
-                    // started=false: the set is up on the network but its remote service is still
-                    // starting. This is not a failure and must not cost the socket.
-                    if (!starting) {
-                        starting = true;
-                        startingSince = System.currentTimeMillis();
-                        lastNudge = 0;
-                    }
-                    if (listener != null) {
-                        listener.onPower(false);
-                    }
+                } else if (listener != null) {
+                    listener.onPower(false);
                 }
                 break;
             case RemoteMessages.F_PING_REQUEST:
@@ -386,27 +341,17 @@ public final class RemoteClient implements Closeable {
                 }
                 break;
             case RemoteMessages.F_IME_KEY_INJECT:
-            case RemoteMessages.F_IME_BATCH_EDIT: {
-                // Field 20 carries the set's IME counters. Echoing them is what makes the TV accept
-                // the text: an injection with a stale counter is dropped without a word.
-                boolean current = !message.hasImeCounters
-                        || ime.accept(message.imeCounter, message.imeFieldCounter);
-                if (!current) {
-                    ProtoLog.add("TV sent an older IME edit; counters kept at " + ime.imeCounter()
-                            + "/" + ime.fieldCounter());
-                    break;
-                }
-                textFieldCounter = ime.fieldCounter();
+            case RemoteMessages.F_IME_BATCH_EDIT:
+                // Field 20 is the IME channel talking back: the set acknowledges the injected key
+                // (43 bytes in his log) or reports the state of its field. Treat it as proof that
+                // the TV has a live text field, which is what the UI needs to stop saying "open a
+                // text field first", and stop logging it as unhandled on every connection.
                 textFieldSeenAt = System.currentTimeMillis();
-                ProtoLog.add("TV IME edit: counters " + ime.imeCounter() + "/" + ime.fieldCounter()
-                        + (message.textFieldValue == null ? ""
-                                : " value=\"" + message.textFieldValue + "\""));
-                if (imeListener != null) {
-                    // The set announced its field: this is the moment the typing sheet can open.
+                if (imeListener != null && !fieldAnnounced) {
+                    fieldAnnounced = true;
                     imeListener.onTextField(true, null);
                 }
                 break;
-            }
             default:
                 ProtoLog.add("TV sent unhandled field " + message.field);
                 break;

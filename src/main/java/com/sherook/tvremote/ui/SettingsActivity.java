@@ -825,11 +825,6 @@ public class SettingsActivity extends Activity {
         holder.addView(note(lastAttempt == null
                 ? "Last attempt: none yet"
                 : "Last attempt: " + lastAttempt));
-        String reach = getSharedPreferences("tvremote", MODE_PRIVATE)
-                .getString("last_reachability", null);
-        if (reach != null) {
-            holder.addView(note("Network check: " + reach));
-        }
 
         if (last == null || last.mac.length() == 0) {
             holder.addView(note("No MAC to send to, so a wake cannot work yet. The app reads it "

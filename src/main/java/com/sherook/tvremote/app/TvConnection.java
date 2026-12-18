@@ -18,9 +18,7 @@ public final class TvConnection {
         /** The handshake completed and keys can be sent. */
         READY,
         /** The attempt ended without a session: the TV is off, unreachable, or refused us. */
-        FAILED,
-        /** A wake packet went out and the app is waiting for the TV to come up. */
-        WAKING
+        FAILED
     }
 
     /** What happened to one key press. */
@@ -120,8 +118,6 @@ public final class TvConnection {
         switch (state) {
             case READY:
                 return "Connected";
-            case WAKING:
-                return detail;
             default:
                 // CONNECTING carries its own detail: "Connecting...", or which retry is running.
                 return detail;
@@ -145,12 +141,6 @@ public final class TvConnection {
             }
         }
         connect(host);
-    }
-
-    /** Reports that a wake packet went out and the TV is being waited for. */
-    public void markWaking(String message) {
-        setState(State.WAKING, message == null || message.length() == 0
-                ? "Waking the TV..." : message);
     }
 
     /** True while a connect loop owns the connection. */

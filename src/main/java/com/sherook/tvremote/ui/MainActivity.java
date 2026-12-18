@@ -716,11 +716,6 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         textFieldLabel = label;
         if (textSheet != null && textSheet.isShowing()) {
             textSheet.updateState(focused, label);
-        } else if (focused && com.sherook.tvremote.app.Appearance.keyboardOpensAutomatically()
-                && com.sherook.tvremote.app.Appearance.typeOnTv()) {
-            // The TV announced a text field: open the typing sheet on its own, which is what a user
-            // expects when they tap a search box on the TV.
-            openTextSheet();
         }
     }
 
@@ -785,28 +780,29 @@ public class MainActivity extends Activity implements TvConnection.Listener {
     /** When the power key was last pressed, so a dropped session is read as "the TV went off". */
     private long powerPressedAt;
 
+    /**
+     * The power button.
+     *
+     * <p>Two cases and nothing else: with a live session it sends the POWER key exactly as before;
+     * without one it sends the wake packet instead of a key press that has nowhere to go. It never
+     * asks the connection for a key it cannot deliver.
+     */
     private void powerPressed() {
         TvStore.Device last = store.lastDevice();
         powerPressedAt = android.os.SystemClock.elapsedRealtime();
-        boolean ready = connection.state() == TvConnection.State.READY;
-        boolean hasMac = last != null && WakeOnLan.parseMac(last.mac) != null;
-        switch (com.sherook.tvremote.app.WakePolicy.decide(ready, hasMac,
-                com.sherook.tvremote.app.Appearance.wakeOnLan())) {
-            case SEND_KEY:
-                sendKey(KeyCodes.POWER);
-                return;
-            case WAKE:
-                wake(last, true);
-                return;
-            default:
-                // Nothing to send a key over and no packet to send: say which is missing.
-                if (last == null) {
-                    toast("Pair a TV first");
-                } else {
-                    wake(last, true);
-                }
-                return;
+        if (connection.state() == TvConnection.State.READY) {
+            sendKey(KeyCodes.POWER);
+            return;
         }
+        if (last == null) {
+            toast("Pair a TV first");
+            return;
+        }
+        if (!com.sherook.tvremote.app.Appearance.wakeOnLan()) {
+            toast("Not connected. Turn on Wake on LAN in Settings to wake the TV from here");
+            return;
+        }
+        wake(last, true);
     }
 
     /**
@@ -846,17 +842,12 @@ public class MainActivity extends Activity implements TvConnection.Listener {
             return;
         }
 
-        // Is the TV on the network at all? That decides whether a packet can help.
-        final com.sherook.tvremote.net.Reachability.Status reach =
-                com.sherook.tvremote.net.Reachability.check(device.host, 500);
-        CrashLog.log("reachability " + reach);
-        recordReachability(reach);
         String broadcast = phone == null ? null
                 : WakeOnLan.broadcastFor(phone[0], Integer.parseInt(phone[1]));
         waking = true;
-        connection.markWaking("Waking the TV...");
         if (statusLabel != null) {
-            statusLabel.setText("Waking the TV... wake packet sent to " + WakeOnLan.formatMac(mac));
+            statusLabel.setText("Waking the TV... wake packet sent to "
+                    + WakeOnLan.formatMac(mac));
         }
         if (connectedDot != null) {
             connectedDot.setBackground(Ui.circle(StatusColor.TRYING));
@@ -903,13 +894,6 @@ public class MainActivity extends Activity implements TvConnection.Listener {
      * <p>Without this, "the TV did not wake" is a guess. With it, the screen can say which packet
      * went where and when.
      */
-    /** Keeps the reachability answer next to the last wake attempt, for the settings screen. */
-    private void recordReachability(com.sherook.tvremote.net.Reachability.Status status) {
-        getSharedPreferences("tvremote", MODE_PRIVATE).edit()
-                .putString("last_reachability", com.sherook.tvremote.net.Reachability.describe(status))
-                .apply();
-    }
-
     private void recordWakeAttempt(String mac, String broadcast, String phoneAddress) {
         String stamp = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
                 .format(new java.util.Date());
@@ -1210,15 +1194,6 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                                 }
                                 // A deliberate pick clears a power-off stop and starts one loop.
                                 connection.connect(device.host);
-                                if (com.sherook.tvremote.app.WakePolicy.decide(
-                                        connection.state() == TvConnection.State.READY,
-                                        WakeOnLan.parseMac(device.mac) != null,
-                                        com.sherook.tvremote.app.Appearance.wakeOnLan())
-                                        == com.sherook.tvremote.app.WakePolicy.Action.WAKE) {
-                                    // The set is probably in standby: wake it instead of only
-                                    // showing that it is not reachable.
-                                    wake(device, false);
-                                }
                             }
                         })
                 .show();

@@ -4,31 +4,20 @@ This repository starts at 1.2.0. Earlier builds (1.0.0 to 1.1.12) were shipped a
 the project was developed without version control, so they have no tags, commits or diffs here. Their
 notes are reconstructed from the build reports sent with each one, in [HISTORY.md](HISTORY.md).
 
-## 1.2.4 - versionCode 28
+## 1.2.5 - versionCode 29
 
-The power button turns the TV on from a cold start, and a booting TV is waited for instead of dropped.
+One change: the power button.
 
-- **The power button works without a session.** It now decides on the session, not on the error
-  state: a live session sends the POWER key; anything else (no session, still connecting, failed)
-  sends the wake packet with the stored MAC and shows "Waking the TV...". The same rule applies when
-  a TV is picked from the list, so a set in standby is woken instead of only reported unreachable.
-- **A booting TV is no longer a failure.** When the set answers and reports `started=false`, the app
-  keeps that socket, nudges it every two seconds and waits up to sixty seconds for `started=true`,
-  instead of closing and reopening the connection every one to three seconds. Only after that window
-  does it report that the TV did not finish starting.
-- **A wake packet is sent with the truth about the network.** Before sending, the app checks whether
-  the TV is on the network at all (neighbour table, then one short TCP attempt) and reports either
-  "on the network but its remote service is not answering" or "not on the network at all - it has
-  dropped off Wi-Fi in standby, so no app on this phone can wake it". The answer is kept and shown in
-  the wake test screen.
-- **The version sent to the TV is the real one.** RemoteConfigure used to report a hardcoded 1.2.0;
-  it now reports the installed package version, so logs and the TV agree.
-- **Typing follows the TV's IME counters.** The set sends its `ime_counter` and `field_counter` in
-  field 20; the app now parses them, echoes them back in every injection and increments the counter,
-  and refuses an older edit rather than moving the counters backwards. A mismatched counter is why
-  typed text never appeared. The typing sheet also opens by itself when the TV announces a field, and
-  the commit button flushes what is owed and sends Enter.
-- Not in this build: the in-app What's new and How it works screens, and the review findings.
+- **With a live session it sends the POWER key, exactly as 1.2.3 does.** Nothing about that path
+  changed.
+- **Without a live session it no longer asks for a key press that has nowhere to go.** It sends the
+  Wake on LAN magic packet with the stored MAC and the status line says "Waking the TV...". This is
+  the case that did nothing before: a cold start, or a TV in standby.
+- If no TV is paired it says so. If Wake on LAN is switched off in Settings it says that, instead of
+  pretending to try. When no MAC was ever learned, the existing "No MAC address" dialog explains
+  where one comes from; no new screen was added.
+- Everything else in this build is 1.2.3, unchanged. 1.2.4 was withdrawn: it regressed the app on his
+  TV and is superseded by 1.2.3 and this.
 
 ## 1.2.3 - versionCode 27
 
