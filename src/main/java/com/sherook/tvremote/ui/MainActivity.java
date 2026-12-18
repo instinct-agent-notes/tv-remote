@@ -857,7 +857,7 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         new Thread(new Runnable() {
             @Override
             public void run() {
-                WakeOnLan.send(mac, broadcast);
+                WakeOnLan.send(mac, broadcast, device.host);
                 for (int attempt = 0; attempt < 12; attempt++) {
                     try {
                         Thread.sleep(1500);

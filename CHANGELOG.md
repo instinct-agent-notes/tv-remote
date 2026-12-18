@@ -4,6 +4,20 @@ This repository starts at 1.2.0. Earlier builds (1.0.0 to 1.1.12) were shipped a
 the project was developed without version control, so they have no tags, commits or diffs here. Their
 notes are reconstructed from the build reports sent with each one, in [HISTORY.md](HISTORY.md).
 
+## 1.2.7 - versionCode 31
+
+One change: the wake packet is also sent to the TV's own address.
+
+- **The two broadcasts are sent exactly as before.** 255.255.255.255 and the subnet broadcast, on
+  UDP 9 and 7, twice, 250 ms apart. Nothing about them changed.
+- **The same packet is now also sent as a unicast datagram to the TV's stored address**, on the same
+  two ports, in the same two rounds. Some sets ignore a broadcast and only wake from a packet
+  addressed to them.
+- **One log line per send**, naming the target and port, so the diagnostics show which of them went
+  out and which one the set answered.
+- Everything else is 1.2.6, unchanged: the boot hold, the plain sentences, the power button. No key
+  press before `started=true`, no typing work, no reachability probe, no new screens.
+
 ## 1.2.6 - versionCode 30
 
 One change: the session is held while the TV says it is starting up.

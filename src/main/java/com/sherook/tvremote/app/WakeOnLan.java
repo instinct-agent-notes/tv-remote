@@ -133,27 +133,45 @@ public final class WakeOnLan {
 
     /** Sends the packet to the limited and the subnet broadcast addresses, twice. */
     public static boolean send(byte[] mac, String subnetBroadcast) {
+        return send(mac, subnetBroadcast, null);
+    }
+
+    /**
+     * Sends the packet to the limited broadcast, the subnet broadcast and the TV's own address.
+     *
+     * <p>Some sets ignore a broadcast and only wake from a datagram addressed to them, so the TV's
+     * own address is a third target rather than a replacement for the two that were already sent.
+     */
+    public static boolean send(byte[] mac, String subnetBroadcast, String unicast) {
         if (mac == null) {
             return false;
         }
         byte[] packet = packet(mac);
         boolean sentAny = false;
-        String[] targets = subnetBroadcast == null
-                ? new String[] {"255.255.255.255"}
-                : new String[] {"255.255.255.255", subnetBroadcast};
+        String[] targets = targets(subnetBroadcast, unicast);
         for (int round = 0; round < 2; round++) {
             for (String target : targets) {
                 DatagramSocket socket = null;
                 try {
                     socket = new DatagramSocket();
                     socket.setBroadcast(true);
-                    socket.send(new DatagramPacket(packet, packet.length,
-                            InetAddress.getByName(target), PORT));
-                    socket.send(new DatagramPacket(packet, packet.length,
-                            InetAddress.getByName(target), PORT_ALT));
-                    sentAny = true;
+                    for (int port : new int[] {PORT, PORT_ALT}) {
+                        try {
+                            socket.send(new DatagramPacket(packet, packet.length,
+                                    InetAddress.getByName(target), port));
+                            // One line per send: the diagnostics show which target went out and
+                            // which one the set answered, since only the TV knows the difference.
+                            ProtocolLog.add("wake packet -> " + target + ":" + port);
+                            sentAny = true;
+                        } catch (IOException e) {
+                            ProtocolLog.add("wake packet -> " + target + ":" + port + " failed: "
+                                    + e.getClass().getSimpleName());
+                        }
+                    }
                 } catch (IOException e) {
                     // A blocked broadcast is the normal failure here; try the next target.
+                    ProtocolLog.add("wake packet -> " + target + " failed: "
+                            + e.getClass().getSimpleName());
                 } finally {
                     if (socket != null) {
                         socket.close();
@@ -168,5 +186,22 @@ public final class WakeOnLan {
             }
         }
         return sentAny;
+    }
+
+    /**
+     * The addresses a wake packet goes to: the limited broadcast, the subnet broadcast, and the TV's
+     * own address when it is known and not already covered.
+     */
+    public static String[] targets(String subnetBroadcast, String unicast) {
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        out.add("255.255.255.255");
+        if (subnetBroadcast != null && subnetBroadcast.length() > 0
+                && !out.contains(subnetBroadcast)) {
+            out.add(subnetBroadcast);
+        }
+        if (unicast != null && unicast.length() > 0 && !out.contains(unicast)) {
+            out.add(unicast);
+        }
+        return out.toArray(new String[0]);
     }
 }

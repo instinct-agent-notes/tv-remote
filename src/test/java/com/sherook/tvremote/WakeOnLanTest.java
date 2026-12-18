@@ -82,6 +82,23 @@ public class WakeOnLanTest {
         assertFalse(WakeOnLan.sameSubnet("192.168.1.24", "192.168.1.5", 40));
     }
 
+    /** The TV's own address is added, not substituted for the two broadcasts. */
+    @Test
+    public void theTvAddressIsAThirdTargetNotAReplacement() {
+        assertArrayEquals(new String[] {"255.255.255.255", "192.168.1.255", "192.168.1.77"},
+                WakeOnLan.targets("192.168.1.255", "192.168.1.77"));
+        // Without a known host the two broadcasts are exactly what 1.2.6 sent.
+        assertArrayEquals(new String[] {"255.255.255.255", "192.168.1.255"},
+                WakeOnLan.targets("192.168.1.255", null));
+        assertArrayEquals(new String[] {"255.255.255.255"},
+                WakeOnLan.targets(null, null));
+        // A host that is already one of the broadcasts is not sent twice.
+        assertArrayEquals(new String[] {"255.255.255.255", "192.168.1.255"},
+                WakeOnLan.targets("192.168.1.255", "192.168.1.255"));
+        assertArrayEquals(new String[] {"255.255.255.255", "192.168.1.77"},
+                WakeOnLan.targets("", "192.168.1.77"));
+    }
+
     /** A MAC that is not six bytes sends nothing rather than a malformed packet. */
     @Test
     public void sendRefusesANullMac() {
