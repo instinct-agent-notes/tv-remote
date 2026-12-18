@@ -875,8 +875,12 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
+                        // A connect attempt may still be in flight, holding the session while the
+                        // set boots. That is not "it did not answer", so leave the status alone.
+                        boolean stillTrying = connection.state() == TvConnection.State.CONNECTING;
                         waking = false;
-                        if (statusLabel != null && connection.state() != TvConnection.State.READY) {
+                        if (statusLabel != null && connection.state() != TvConnection.State.READY
+                                && !stillTrying) {
                             // Three different truths, three different sentences: a packet went out
                             // and nothing answered, which is not the same as having nothing to send.
                             statusLabel.setText("A wake packet was sent, but the TV did not "
@@ -980,7 +984,13 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         }
         if (statusLabel != null) {
             Ui.applyFont(statusLabel);
-        statusLabel.setText(connection.statusText());
+            // While the app is waking the TV that is the whole story: neither the connection's own
+            // detail nor a failed attempt in between may replace it. READY ends it by itself.
+            if (waking && state != TvConnection.State.READY) {
+                statusLabel.setText("Waking the TV...");
+            } else {
+                statusLabel.setText(connection.statusText());
+            }
         }
         if (connectedDot != null) {
             connectedDot.setBackground(Ui.circle(StatusColor.forState(state)));

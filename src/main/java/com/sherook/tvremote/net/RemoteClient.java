@@ -31,6 +31,16 @@ public final class RemoteClient implements Closeable {
     private static final int CONNECT_TIMEOUT_MS = 6000;
     private static final int HANDSHAKE_TIMEOUT_MS = 10000;
     private static final int READ_TIMEOUT_MS = 150000;
+    /**
+     * How long a set that says {@code started=false} is given to finish booting.
+     *
+     * <p>The TV answers the handshake within the first second and then reports that it is not
+     * started yet while it boots. Ten seconds is not enough for that; two minutes is, on the set
+     * this was built for, whose screen comes on about a minute after its indicator lights.
+     */
+    private static final long BOOT_WAIT_MS = 120000L;
+    /** How often the handshake looks again while the set is starting up. */
+    private static final long BOOT_POLL_MS = 250L;
 
     /** What the TV reported about itself during the handshake. */
     public static final class DeviceInfo {
@@ -67,6 +77,9 @@ public final class RemoteClient implements Closeable {
         void onVolume(int level, int max, boolean muted);
 
         void onPower(boolean on);
+
+        /** The TV said {@code started=false}: it is booting and this session is being kept. */
+        void onBooting();
 
         void onDisconnected(Throwable cause);
     }
@@ -106,6 +119,11 @@ public final class RemoteClient implements Closeable {
     /** How long a field announcement counts as current. */
     private static final long TEXT_FIELD_MEMORY_MS = 60000L;
     private volatile String tvError;
+    /** Set when the TV said {@code started=false}: the set is booting, not refusing us. */
+    private volatile boolean booting;
+    private volatile long bootingSince;
+    private long handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS;
+    private long bootWaitMs = BOOT_WAIT_MS;
 
     public RemoteClient(String host, Identity identity, Listener listener) {
         this.host = host;
@@ -116,6 +134,23 @@ public final class RemoteClient implements Closeable {
     /** Overrides the remote port, for tests against a local endpoint. */
     public void setPortOverride(int port) {
         this.port = port;
+    }
+
+    /**
+     * Scales the waits down so a test does not sit for minutes. Nothing in the app calls these;
+     * the real values are ten seconds for the handshake and three minutes for a booting set.
+     */
+    public void setHandshakeTimeoutMillis(long millis) {
+        this.handshakeTimeoutMs = millis;
+    }
+
+    public void setBootWaitMillis(long millis) {
+        this.bootWaitMs = millis;
+    }
+
+    /** True while the TV has told us it is still starting up. */
+    public boolean isBooting() {
+        return booting;
     }
 
     public DeviceInfo deviceInfo() {
@@ -150,8 +185,10 @@ public final class RemoteClient implements Closeable {
         reader.setDaemon(true);
         reader.start();
 
-        long deadline = System.currentTimeMillis() + HANDSHAKE_TIMEOUT_MS;
-        while (System.currentTimeMillis() < deadline) {
+        long started = System.currentTimeMillis();
+        long deadline = started + handshakeTimeoutMs;
+        while (true) {
+            long now = System.currentTimeMillis();
             if (ready && deviceInfo != null) {
                 return deviceInfo;
             }
@@ -161,18 +198,28 @@ public final class RemoteClient implements Closeable {
             if (closed) {
                 throw new IOException("the TV closed the connection during setup");
             }
-            if (!configured && System.currentTimeMillis() > deadline - HANDSHAKE_TIMEOUT_MS + 3000) {
+            if (!booting && now >= deadline) {
+                // Nothing came back at all: the same ten seconds as before, unchanged.
+                throw new SocketTimeoutException("the TV did not finish the remote handshake");
+            }
+            if (booting && now >= bootingSince + bootWaitMs) {
+                // The set answered and said it was booting, and it never finished.
+                throw new TvErrors.TvBootTimeoutException(
+                        "the TV was still starting up after " + (bootWaitMs / 1000) + " seconds");
+            }
+            if (!configured && now > started + 3000) {
                 // Some builds wait for the client to speak first; nudge them.
                 sendConfigure(RemoteMessages.CLIENT_FEATURES);
             }
             try {
-                Thread.sleep(50);
+                // While the set boots, look again calmly; the socket stays exactly as it is, the
+                // reader thread keeps answering pings, and no new TLS connection is opened.
+                Thread.sleep(booting ? BOOT_POLL_MS : 50);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new IOException("interrupted while connecting", e);
             }
         }
-        throw new SocketTimeoutException("the TV did not finish the remote handshake");
     }
 
     private void readLoop() {
@@ -304,8 +351,19 @@ public final class RemoteClient implements Closeable {
                     if (listener != null) {
                         listener.onReady(deviceInfo);
                     }
-                } else if (listener != null) {
-                    listener.onPower(false);
+                } else {
+                    // started=false is the set saying it is booting, not that it refused us. This
+                    // session is kept open and the handshake waits for it instead of reconnecting.
+                    if (!booting) {
+                        booting = true;
+                        bootingSince = System.currentTimeMillis();
+                        if (listener != null) {
+                            listener.onBooting();
+                        }
+                    }
+                    if (listener != null) {
+                        listener.onPower(false);
+                    }
                 }
                 break;
             case RemoteMessages.F_PING_REQUEST:

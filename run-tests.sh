@@ -21,6 +21,7 @@ java -cp "build/classes:build/test-classes:src/test/resources:libs/junit-4.13.2.
   com.sherook.tvremote.ServerCertInfoTest \
   com.sherook.tvremote.PairingHandshakeTest \
   com.sherook.tvremote.RemoteHandshakeTest \
+  com.sherook.tvremote.RemoteBootHoldTest \
   com.sherook.tvremote.TvConnectionTest \
   com.sherook.tvremote.ThemeTest \
   com.sherook.tvremote.SettingsAndLayoutTest \

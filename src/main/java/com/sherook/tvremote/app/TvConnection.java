@@ -214,6 +214,13 @@ public final class TvConnection {
                     finishLoop(mine);
                     return;
                 }
+                if (t instanceof com.sherook.tvremote.net.TvErrors.TvBootTimeoutException) {
+                    // The set answered, said it was booting and never finished. Repeating the
+                    // three-minute wait would only make the phone lie to the person holding it.
+                    setState(State.FAILED, describe(t, host));
+                    finishLoop(mine);
+                    return;
+                }
                 if (attempt > backoff.length) {
                     setState(State.FAILED, describe(t, host));
                     finishLoop(mine);
@@ -273,6 +280,17 @@ public final class TvConnection {
             current.close();
         }
         setState(State.NONE, "Paused while the app is in the background");
+    }
+
+    /**
+     * The TV said it is booting. Nothing is torn down: the session is held and this is what the
+     * status line says while it waits.
+     */
+    public void noteBooting() {
+        if (state == State.READY) {
+            return;
+        }
+        setState(State.CONNECTING, "The TV is starting up...");
     }
 
     /** Picks the connection back up, if the app had one. */
@@ -515,6 +533,48 @@ public final class TvConnection {
             return "The TV closed the session. On the TV, open Settings > Apps > See all apps > "
                     + "Show system apps > Android TV Remote Service > Storage > Clear data, then pair again.";
         }
-        return message == null ? "Not connected" : message;
+        return plainSentence(cause);
+    }
+
+    /**
+     * A sentence for the status line, never the exception's own text.
+     *
+     * <p>The raw message is for the log. "java.net.SocketException: Socket closed" on the screen
+     * tells the person holding the phone nothing.
+     */
+    /** The plain sentence for a failure, for callers that only hold a throwable. */
+    public static String plainFor(Throwable cause) {
+        return plainSentence(cause);
+    }
+
+    private static String plainSentence(Throwable cause) {
+        if (cause == null) {
+            return "Disconnected";
+        }
+        if (cause instanceof com.sherook.tvremote.net.TvErrors.TvBootTimeoutException) {
+            return "The TV did not finish starting up, so it was not woken.";
+        }
+        if (cause instanceof java.net.SocketTimeoutException) {
+            return "The TV did not answer in time.";
+        }
+        if (cause instanceof java.net.ConnectException) {
+            return "The TV is not answering.";
+        }
+        if (cause instanceof java.net.UnknownHostException) {
+            return "The TV's address could not be found.";
+        }
+        if (cause instanceof java.net.SocketException) {
+            return "The connection was closed.";
+        }
+        if (cause instanceof java.io.EOFException) {
+            return "The TV closed the connection.";
+        }
+        if (cause instanceof javax.net.ssl.SSLException) {
+            return "The TV's secure connection failed.";
+        }
+        if (cause instanceof IOException) {
+            return "The connection to the TV failed.";
+        }
+        return "The connection to the TV failed.";
     }
 }

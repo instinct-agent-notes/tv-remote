@@ -181,6 +181,10 @@ public class RemoteHandshakeTest {
                     }
 
                     @Override
+                    public void onBooting() {
+                    }
+
+                    @Override
                     public void onDisconnected(Throwable cause) {
                     }
                 });

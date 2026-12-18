@@ -4,6 +4,25 @@ This repository starts at 1.2.0. Earlier builds (1.0.0 to 1.1.12) were shipped a
 the project was developed without version control, so they have no tags, commits or diffs here. Their
 notes are reconstructed from the build reports sent with each one, in [HISTORY.md](HISTORY.md).
 
+## 1.2.6 - versionCode 30
+
+One change: the session is held while the TV says it is starting up.
+
+- **A set that reports `started=false` is booting, not refusing the phone.** The handshake now keeps
+  that session open, keeps answering the set's pings, and looks again every quarter second for up to
+  two minutes. No socket is closed and no new TLS connection is opened while it waits.
+- **The wait ends the moment the TV reports `started=true`.** The session goes to READY as usual.
+- **The ten-second handshake timeout is unchanged for every other case.** A TV that answers nothing,
+  or never says `started=false`, still fails after ten seconds exactly as in 1.2.5. The patient wait
+  only starts after the set itself says it is booting.
+- **If two minutes pass without `started=true`,** the wait ends once with one plain sentence and the
+  normal retry takes over.
+- **No raw exception text reaches the status line.** Socket closed, timeouts, end of stream, TLS and
+  unknown-host failures each map to one plain sentence; the exception's own message stays in the log.
+- While the app is waking the TV, the status line says "Waking the TV..." and nothing else; a failed
+  attempt in between is not reported.
+- Everything else is 1.2.5, unchanged: no typing work, no reachability probe, no new screens.
+
 ## 1.2.5 - versionCode 29
 
 One change: the power button.

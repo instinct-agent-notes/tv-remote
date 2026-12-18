@@ -26,8 +26,13 @@ public final class RemoteClientSession implements TvConnection.Session {
             }
 
             @Override
+            public void onBooting() {
+                connection.noteBooting();
+            }
+
+            @Override
             public void onDisconnected(Throwable cause) {
-                connection.markLost(cause == null ? "Disconnected" : cause.toString());
+                connection.markLost(TvConnection.plainFor(cause));
             }
         });
         client.setImeListener(new RemoteClient.ImeListener() {

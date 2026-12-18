@@ -83,6 +83,10 @@ public final class RemoteSession {
                         }
 
                         @Override
+                        public void onBooting() {
+                        }
+
+                        @Override
                         public void onDisconnected(final Throwable cause) {
                             if (!stopped) {
                                 postDisconnected(describe(cause));

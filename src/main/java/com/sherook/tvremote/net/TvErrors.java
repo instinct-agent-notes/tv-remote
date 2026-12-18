@@ -31,6 +31,13 @@ public final class TvErrors {
         }
     }
 
+    /** The set answered, said it was booting, and never finished within the wait. */
+    public static final class TvBootTimeoutException extends IOException {
+        public TvBootTimeoutException(String message) {
+            super(message);
+        }
+    }
+
     /** The pairing handshake broke off, e.g. the user cancelled on the TV. */
     public static final class PairingCancelledException extends IOException {
         public PairingCancelledException(String message) {

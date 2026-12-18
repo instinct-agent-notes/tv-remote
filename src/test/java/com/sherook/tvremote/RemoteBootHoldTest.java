@@ -1,0 +1,289 @@
+package com.sherook.tvremote;
+
+import com.sherook.tvremote.app.TvConnection;
+import com.sherook.tvremote.net.Identity;
+import com.sherook.tvremote.net.RemoteClient;
+import com.sherook.tvremote.net.TvErrors;
+import com.sherook.tvremote.proto.Proto;
+import com.sherook.tvremote.proto.RemoteMessages;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.SocketException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+/**
+ * The set answers, says {@code started=false} and boots for a while.
+ *
+ * <p>A TV in that state is not refusing the phone: it is starting up. These tests hold the session
+ * through that window instead of reconnecting, and check that the status line never shows the
+ * exception's own text.
+ */
+public class RemoteBootHoldTest {
+    private static final int TV_FEATURES = RemoteMessages.FEATURE_PING | RemoteMessages.FEATURE_KEY
+            | RemoteMessages.FEATURE_POWER;
+
+    /** The mock says it is booting, then starts. */
+    private static final int BOOT_THEN_READY = 0;
+    /** The mock says it is booting and never starts. */
+    private static final int BOOT_FOREVER = 1;
+    /** The mock accepts the connection and says nothing at all. */
+    private static final int SILENT = 2;
+
+    private SSLServerSocket serverSocket;
+    private Thread serverThread;
+    private final AtomicReference<Throwable> serverFailure = new AtomicReference<Throwable>();
+    private final AtomicInteger accepts = new AtomicInteger();
+    private final AtomicInteger bootSignals = new AtomicInteger();
+    private final CountDownLatch ready = new CountDownLatch(1);
+
+    @Before
+    public void startServer() throws Exception {
+        Identity serverIdentity = TestData.serverIdentity();
+        serverSocket = (SSLServerSocket) TestData.serverContext(serverIdentity)
+                .getServerSocketFactory().createServerSocket(0);
+        serverSocket.setWantClientAuth(true);
+        serverSocket.setSoTimeout(15000);
+    }
+
+    @After
+    public void stopServer() throws Exception {
+        if (serverSocket != null) {
+            serverSocket.close();
+        }
+        if (serverThread != null) {
+            serverThread.join(8000);
+        }
+        if (serverFailure.get() != null) {
+            throw new AssertionError("mock TV failed", serverFailure.get());
+        }
+    }
+
+    private void serve(final int mode, final long bootMillis) {
+        serverThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    SSLSocket socket = (SSLSocket) serverSocket.accept();
+                    accepts.incrementAndGet();
+                    socket.setSoTimeout(15000);
+                    InputStream in = socket.getInputStream();
+                    OutputStream out = socket.getOutputStream();
+                    if (mode == SILENT) {
+                        // Complete TLS so the phone really is connected, then say nothing at all.
+                        socket.startHandshake();
+                        Thread.sleep(3000);
+                        socket.close();
+                        return;
+                    }
+                    Proto.writeDelimited(out, Proto.build(frame -> Proto.writeMessage(frame,
+                            RemoteMessages.F_CONFIGURE,
+                            Proto.build(configure -> {
+                                Proto.writeInt(configure, 1, TV_FEATURES);
+                                Proto.writeMessage(configure, 2, Proto.build(info -> {
+                                    Proto.writeString(info, 1, "B7K");
+                                    Proto.writeString(info, 2, "TCL");
+                                    Proto.writeString(info, 6, "7.0.1");
+                                }));
+                            }))));
+                    Proto.readDelimited(in);
+                    Proto.writeDelimited(out, Proto.build(frame -> Proto.writeMessage(frame,
+                            RemoteMessages.F_SET_ACTIVE,
+                            Proto.build(active -> Proto.writeInt(active, 1, TV_FEATURES)))));
+                    Proto.readDelimited(in);
+                    // The set is up enough to talk, and says it is not started yet.
+                    Proto.writeDelimited(out, startFrame(false));
+                    if (mode == BOOT_FOREVER) {
+                        Thread.sleep(6000);
+                        socket.close();
+                        return;
+                    }
+                    Thread.sleep(bootMillis);
+                    Proto.writeDelimited(out, startFrame(true));
+                    Thread.sleep(300);
+                    socket.close();
+                } catch (Throwable t) {
+                    serverFailure.set(t);
+                }
+            }
+        }, "mock-tv-boot");
+        serverThread.start();
+    }
+
+    private static byte[] startFrame(final boolean started) {
+        return Proto.build(frame -> Proto.writeMessage(frame, RemoteMessages.F_START,
+                Proto.build(start -> Proto.writeBool(start, 1, started))));
+    }
+
+    private RemoteClient client() throws Exception {
+        RemoteClient remote = new RemoteClient("127.0.0.1", TestData.clientIdentity(),
+                new RemoteClient.Listener() {
+                    @Override
+                    public void onReady(RemoteClient.DeviceInfo device) {
+                        ready.countDown();
+                    }
+
+                    @Override
+                    public void onVolume(int level, int max, boolean muted) {
+                    }
+
+                    @Override
+                    public void onPower(boolean on) {
+                    }
+
+                    @Override
+                    public void onBooting() {
+                        bootSignals.incrementAndGet();
+                    }
+
+                    @Override
+                    public void onDisconnected(Throwable cause) {
+                    }
+                });
+        remote.setPortOverride(serverSocket.getLocalPort());
+        return remote;
+    }
+
+    @Test
+    public void aBootingSetKeepsOneSessionUntilItStarts() throws Exception {
+        serve(BOOT_THEN_READY, 1200);
+        RemoteClient remote = client();
+        // Shorter than the boot: without the hold this handshake gives up at 500 ms.
+        remote.setHandshakeTimeoutMillis(500);
+        remote.setBootWaitMillis(5000);
+        RemoteClient.DeviceInfo info = remote.connect();
+        assertNotNull("the session must survive the boot and report the device", info);
+        assertEquals("B7K", info.model);
+        assertTrue("the TV must have reported that it is starting up", bootSignals.get() >= 1);
+        assertEquals("the socket must never be reopened while the set boots", 1, accepts.get());
+        remote.close();
+    }
+
+    @Test
+    public void aSetThatNeverStartsEndsWithOnePlainSentence() throws Exception {
+        serve(BOOT_FOREVER, 0);
+        RemoteClient remote = client();
+        remote.setHandshakeTimeoutMillis(300);
+        remote.setBootWaitMillis(600);
+        try {
+            remote.connect();
+            fail("a set that never starts must not be reported as ready");
+        } catch (TvErrors.TvBootTimeoutException expected) {
+            String sentence = TvConnection.plainFor(expected);
+            assertFalse("no raw exception text: " + sentence,
+                    sentence.contains("java.") || sentence.contains("Exception")
+                            || sentence.contains("socket"));
+            assertTrue("a plain sentence, not a code: " + sentence,
+                    sentence.endsWith(".") && sentence.length() > 20);
+        }
+        assertEquals("the socket must never be reopened while the set boots", 1, accepts.get());
+        remote.close();
+    }
+
+    @Test
+    public void aSilentSetStillFailsOnTheHandshakeTimeout() throws Exception {
+        serve(SILENT, 0);
+        RemoteClient remote = client();
+        remote.setHandshakeTimeoutMillis(400);
+        remote.setBootWaitMillis(5000);
+        try {
+            remote.connect();
+            fail("a set that says nothing must not be reported as ready");
+        } catch (TvErrors.TvBootTimeoutException wrong) {
+            fail("the patient wait must only apply to a set that said started=false");
+        } catch (java.net.SocketTimeoutException expected) {
+            assertEquals("The TV did not answer in time.", TvConnection.plainFor(expected));
+        }
+        remote.close();
+    }
+
+    /** A session that never touches a socket. */
+    private static class FakeSession implements TvConnection.Session {
+        IOException connectFailure;
+
+        @Override
+        public void connect() throws IOException {
+            if (connectFailure != null) {
+                throw connectFailure;
+            }
+        }
+
+        @Override
+        public void sendKey(int keyCode) {
+        }
+
+        @Override
+        public void sendKey(int keyCode, int direction) {
+        }
+
+        @Override
+        public void sendText(String text) {
+        }
+
+        @Override
+        public void typeText(String text) {
+        }
+
+        @Override
+        public boolean imeAvailable() {
+            return true;
+        }
+
+        @Override
+        public void close() {
+        }
+    }
+
+    @Test
+    public void aRawSocketMessageNeverReachesTheStatusLine() throws Exception {
+        final FakeSession session = new FakeSession();
+        session.connectFailure = new SocketException("Socket closed");
+        TvConnection connection = new TvConnection(new TvConnection.Factory() {
+            @Override
+            public TvConnection.Session open(String host) {
+                return session;
+            }
+        });
+        connection.setRetryBackoffMillis(5, 5);
+        connection.requestConnect("127.0.0.1");
+        long deadline = System.currentTimeMillis() + 3000;
+        while (connection.state() != TvConnection.State.FAILED
+                && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+        }
+        assertEquals(TvConnection.State.FAILED, connection.state());
+        String shown = connection.statusText();
+        assertEquals("The connection was closed.", shown);
+        assertFalse("no raw text on screen: " + shown,
+                shown.contains("java.") || shown.contains("Exception") || shown.contains("closed\""));
+    }
+
+    @Test
+    public void bootingIsWhatTheStatusLineSaysWhileTheSessionIsHeld() throws Exception {
+        TvConnection connection = new TvConnection(new TvConnection.Factory() {
+            @Override
+            public TvConnection.Session open(String host) {
+                return new FakeSession();
+            }
+        });
+        connection.noteBooting();
+        assertEquals(TvConnection.State.CONNECTING, connection.state());
+        assertEquals("The TV is starting up...", connection.statusText());
+    }
+}
