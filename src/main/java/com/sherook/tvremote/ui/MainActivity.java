@@ -857,6 +857,10 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         new Thread(new Runnable() {
             @Override
             public void run() {
+                // The wake path only: one POWER key once a session exists, so a set whose network
+                // stack woke but whose panel did not gets the same request the physical remote
+                // sends. A session the app opened by itself never carries this.
+                connection.requestPowerOnBoot();
                 WakeOnLan.send(mac, broadcast, device.host);
                 for (int attempt = 0; attempt < 12; attempt++) {
                     try {

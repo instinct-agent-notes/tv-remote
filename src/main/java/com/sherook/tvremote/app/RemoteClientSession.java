@@ -59,6 +59,11 @@ public final class RemoteClientSession implements TvConnection.Session {
     }
 
     @Override
+    public void requestPowerOnBoot() {
+        client.requestPowerOnBoot();
+    }
+
+    @Override
     public boolean imeAvailable() {
         return client.supportsIme();
     }

@@ -45,6 +45,9 @@ public final class TvConnection {
         /** True when the TV accepts text from the phone. */
         boolean imeAvailable();
 
+        /** One POWER key on this session, before the TV reports started=true. Wake path only. */
+        void requestPowerOnBoot();
+
         void close();
     }
 
@@ -280,6 +283,19 @@ public final class TvConnection {
             current.close();
         }
         setState(State.NONE, "Paused while the app is in the background");
+    }
+
+    /**
+     * Asks the session for one POWER key before the TV reports started=true.
+     *
+     * <p>Called only from the wake path, so a reconnect the app started by itself never presses a
+     * key on a TV nobody asked to wake.
+     */
+    public void requestPowerOnBoot() {
+        Session current = session;
+        if (current != null) {
+            current.requestPowerOnBoot();
+        }
     }
 
     /**

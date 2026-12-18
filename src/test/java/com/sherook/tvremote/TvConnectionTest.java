@@ -77,6 +77,9 @@ public class TvConnectionTest {
         }
 
         @Override
+        public void requestPowerOnBoot() {
+        }
+
         public boolean imeAvailable() {
             return true;
         }

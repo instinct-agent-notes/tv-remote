@@ -124,6 +124,9 @@ public final class RemoteClient implements Closeable {
     private volatile long bootingSince;
     private long handshakeTimeoutMs = HANDSHAKE_TIMEOUT_MS;
     private long bootWaitMs = BOOT_WAIT_MS;
+    /** Set by the wake path only: one POWER key once a session exists and the set is not started. */
+    private volatile boolean powerOnBoot;
+    private volatile boolean powerOnSent;
 
     public RemoteClient(String host, Identity identity, Listener listener) {
         this.host = host;
@@ -146,6 +149,16 @@ public final class RemoteClient implements Closeable {
 
     public void setBootWaitMillis(long millis) {
         this.bootWaitMs = millis;
+    }
+
+    /**
+     * Asks for one POWER key as soon as a session is up, before the TV reports started=true.
+     *
+     * <p>Only the wake path calls this. A session the app opened by itself never sets it, so a
+     * reconnect can never press power on a TV nobody asked to wake.
+     */
+    public void requestPowerOnBoot() {
+        powerOnBoot = true;
     }
 
     /** True while the TV has told us it is still starting up. */
@@ -343,6 +356,9 @@ public final class RemoteClient implements Closeable {
             case RemoteMessages.F_START:
                 ProtoLog.add("TV start: started=" + message.started);
                 if (message.started) {
+                    if (powerOnSent) {
+                        ProtoLog.add("started=true after the power key");
+                    }
                     ready = true;
                     if (imeOffered) {
                         // Register the phone as an available keyboard once the session is up.
@@ -354,6 +370,17 @@ public final class RemoteClient implements Closeable {
                 } else {
                     // started=false is the set saying it is booting, not that it refused us. This
                     // session is kept open and the handshake waits for it instead of reconnecting.
+                    if (powerOnBoot && !powerOnSent) {
+                        // The wake packet brought the set's network stack up; this is the one key
+                        // press that asks it to finish powering on. Sent once, on this socket.
+                        powerOnSent = true;
+                        try {
+                            sendKey(KeyCodes.POWER);
+                            ProtoLog.add("power key sent while started=false");
+                        } catch (IOException e) {
+                            ProtoLog.add("power key not sent: " + e.getClass().getSimpleName());
+                        }
+                    }
                     if (!booting) {
                         booting = true;
                         bootingSince = System.currentTimeMillis();

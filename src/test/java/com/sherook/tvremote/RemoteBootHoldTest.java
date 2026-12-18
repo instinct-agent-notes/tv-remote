@@ -4,6 +4,7 @@ import com.sherook.tvremote.app.TvConnection;
 import com.sherook.tvremote.net.Identity;
 import com.sherook.tvremote.net.RemoteClient;
 import com.sherook.tvremote.net.TvErrors;
+import com.sherook.tvremote.proto.KeyCodes;
 import com.sherook.tvremote.proto.Proto;
 import com.sherook.tvremote.proto.RemoteMessages;
 
@@ -51,6 +52,9 @@ public class RemoteBootHoldTest {
     private final AtomicReference<Throwable> serverFailure = new AtomicReference<Throwable>();
     private final AtomicInteger accepts = new AtomicInteger();
     private final AtomicInteger bootSignals = new AtomicInteger();
+    /** Key codes the mock TV received while it was booting. */
+    private final java.util.List<Integer> keysWhileBooting =
+            java.util.Collections.synchronizedList(new java.util.ArrayList<Integer>());
     private final CountDownLatch ready = new CountDownLatch(1);
 
     @Before
@@ -114,7 +118,25 @@ public class RemoteBootHoldTest {
                         socket.close();
                         return;
                     }
-                    Thread.sleep(bootMillis);
+                    // While the set boots, watch what the phone writes: this is where a power key
+                    // would arrive, before started=true.
+                    socket.setSoTimeout(200);
+                    long until = System.currentTimeMillis() + bootMillis;
+                    while (System.currentTimeMillis() < until) {
+                        try {
+                            byte[] frame = Proto.readDelimited(in);
+                            if (frame == null) {
+                                break;
+                            }
+                            RemoteMessages.Parsed message = RemoteMessages.parse(frame);
+                            if (message.field == RemoteMessages.F_KEY_INJECT) {
+                                keysWhileBooting.add(message.keyCode);
+                            }
+                        } catch (java.net.SocketTimeoutException quiet) {
+                            // Nothing written yet; keep watching.
+                        }
+                    }
+                    socket.setSoTimeout(15000);
                     Proto.writeDelimited(out, startFrame(true));
                     Thread.sleep(300);
                     socket.close();
@@ -213,6 +235,32 @@ public class RemoteBootHoldTest {
         remote.close();
     }
 
+    @Test
+    public void onePowerKeyIsSentWhileTheSetIsStartingUp() throws Exception {
+        serve(BOOT_THEN_READY, 1200);
+        RemoteClient remote = client();
+        remote.setHandshakeTimeoutMillis(500);
+        remote.setBootWaitMillis(5000);
+        remote.requestPowerOnBoot();
+        RemoteClient.DeviceInfo info = remote.connect();
+        assertNotNull(info);
+        assertEquals("exactly one key press, and it is power", 1, keysWhileBooting.size());
+        assertEquals(Integer.valueOf(KeyCodes.POWER), keysWhileBooting.get(0));
+        remote.close();
+    }
+
+    @Test
+    public void noPowerKeyIsSentWhenTheWakePathDidNotAsk() throws Exception {
+        serve(BOOT_THEN_READY, 1200);
+        RemoteClient remote = client();
+        remote.setHandshakeTimeoutMillis(500);
+        remote.setBootWaitMillis(5000);
+        remote.connect();
+        assertEquals("a session the app opened by itself must never press a key",
+                0, keysWhileBooting.size());
+        remote.close();
+    }
+
     /** A session that never touches a socket. */
     private static class FakeSession implements TvConnection.Session {
         IOException connectFailure;
@@ -241,6 +289,9 @@ public class RemoteBootHoldTest {
         }
 
         @Override
+        public void requestPowerOnBoot() {
+        }
+
         public boolean imeAvailable() {
             return true;
         }

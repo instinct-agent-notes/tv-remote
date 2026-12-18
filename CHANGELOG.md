@@ -4,6 +4,23 @@ This repository starts at 1.2.0. Earlier builds (1.0.0 to 1.1.12) were shipped a
 the project was developed without version control, so they have no tags, commits or diffs here. Their
 notes are reconstructed from the build reports sent with each one, in [HISTORY.md](HISTORY.md).
 
+## 1.2.8 - versionCode 32
+
+One change: one POWER key on the wake path, before the TV reports started=true.
+
+- **After the wake packet, once the session has completed the configure and set-active exchange,
+  the app sends one KEYCODE_POWER frame.** A set whose network stack woke but whose panel stayed in
+  standby gets the same request the physical remote sends. It is sent while the TV still reports
+  `started=false`, on the socket that is already open.
+- **Once per wake attempt.** The flag is set only by the power button and consumed by the session,
+  so a reconnect the app started by itself never presses a key on a TV nobody asked to wake.
+- **If `started=true` follows, the session goes READY as in 1.2.6.** If the TV closes the connection
+  instead, the existing behaviour and its plain sentence are unchanged; there is no new retry logic.
+- **Two log lines:** one when the key is sent, one when `started=true` follows it, so the diagnostics
+  show whether the set acted on it.
+- Everything else is 1.2.7, unchanged: the wake packet targets, the boot hold, the plain sentences,
+  the power button. No typing work, no reachability probe, no new screens.
+
 ## 1.2.7 - versionCode 31
 
 One change: the wake packet is also sent to the TV's own address.
