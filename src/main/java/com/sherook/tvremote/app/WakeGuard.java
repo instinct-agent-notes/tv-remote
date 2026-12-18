@@ -1,34 +1,43 @@
 package com.sherook.tvremote.app;
 
 /**
- * One wake attempt at a time.
+ * One wake attempt at a time, for presses only.
  *
- * <p>A second press while a wake is running used to fire a whole second packet set at a set that was
- * already coming up. The button asks this first, and the attempt that gets it holds it until the TV
- * is READY or the attempt has finished with its plain sentence.
+ * <p>A second press while a wake the person started is running used to fire a whole second packet
+ * set at a set that was already coming up. Only that case is refused. The app's own background
+ * attempt never takes this guard and never blocks a press: in 1.2.9 it did, and a press during the
+ * app's own connect did nothing at all.
  */
 public final class WakeGuard {
-    private volatile boolean active;
+    private volatile boolean userWakeRunning;
 
-    /** Takes the attempt. False means one is already running and nothing should be sent. */
-    public boolean begin() {
+    /**
+     * @param userInitiated true when a person pressed the power button or the device-list wake
+     * @return false only when a press arrives while another press's wake is still running
+     */
+    public boolean begin(boolean userInitiated) {
+        if (!userInitiated) {
+            // The app's own attempt: it neither blocks anything nor holds the guard.
+            return true;
+        }
         synchronized (this) {
-            if (active) {
+            if (userWakeRunning) {
                 return false;
             }
-            active = true;
+            userWakeRunning = true;
             return true;
         }
     }
 
+    /** True while a wake the person started is still running. */
     public boolean isActive() {
-        return active;
+        return userWakeRunning;
     }
 
-    /** Releases the attempt: the TV came up, or the attempt ended. */
+    /** Releases the press's attempt: the TV came up, or the attempt ended. */
     public void end() {
         synchronized (this) {
-            active = false;
+            userWakeRunning = false;
         }
     }
 }

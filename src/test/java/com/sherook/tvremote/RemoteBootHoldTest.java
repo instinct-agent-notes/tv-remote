@@ -17,6 +17,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.SocketException;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -293,6 +294,43 @@ public class RemoteBootHoldTest {
         Thread.sleep(400);
         assertEquals("no key at all after started=true", 0, keysAfterStart.size());
         assertEquals("still one session after started=true", 1, accepts.get());
+        remote.close();
+    }
+
+    @Test
+    public void aPressWhileTheSetIsAlreadyBootingSendsTheKeyAtOnce() throws Exception {
+        serve(BOOT_THEN_READY, 1500);
+        final RemoteClient remote = client();
+        remote.setHandshakeTimeoutMillis(500);
+        remote.setBootWaitMillis(5000);
+        final java.util.concurrent.CountDownLatch connected = new java.util.concurrent.CountDownLatch(1);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    remote.connect();
+                } catch (Exception ignored) {
+                    // The mock closes the socket at the end; the assertion is about the key.
+                } finally {
+                    connected.countDown();
+                }
+            }
+        }, "connect").start();
+        // The set has reported started=false by now; the press arrives afterwards.
+        long until = System.currentTimeMillis() + 2000;
+        while (!remote.isBooting() && System.currentTimeMillis() < until) {
+            Thread.sleep(20);
+        }
+        assertTrue("the set must be booting before the press", remote.isBooting());
+        remote.requestPowerOnBoot();
+        until = System.currentTimeMillis() + 1500;
+        while (keysWhileBooting.isEmpty() && System.currentTimeMillis() < until) {
+            Thread.sleep(20);
+        }
+        assertEquals("the key goes out even though the session was already open",
+                1, keysWhileBooting.size());
+        assertEquals(Integer.valueOf(KeyCodes.POWER), keysWhileBooting.get(0));
+        connected.await(3, java.util.concurrent.TimeUnit.SECONDS);
         remote.close();
     }
 

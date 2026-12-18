@@ -4,6 +4,22 @@ This repository starts at 1.2.0. Earlier builds (1.0.0 to 1.1.12) were shipped a
 the project was developed without version control, so they have no tags, commits or diffs here. Their
 notes are reconstructed from the build reports sent with each one, in [HISTORY.md](HISTORY.md).
 
+## 1.2.10 - versionCode 34
+
+One change: a press always wakes the TV, even while the app's own connect is running.
+
+- **The wake packet goes out first, unconditionally.** In 1.2.9 the one-attempt guard was also taken
+  by the app's own launch connect, so a press during that window was refused and nothing was sent:
+  no packet, no key. The guard now belongs to presses only, and a press takes it whether or not an
+  attempt is already in flight.
+- **The power-key flag is set immediately, and if the set has already reported `started=false` the key
+  goes out at once** on the socket that is open, instead of waiting for a message the TV has already
+  sent. Still one key per session.
+- **Kept from 1.2.9:** the wake sequence stops the moment the state is READY, and the power button and
+  the device-list wake stay disabled while a wake the person started is running. A second press during
+  that wake still sends nothing.
+- Everything else is 1.2.9, unchanged.
+
 ## 1.2.9 - versionCode 33
 
 One change: the wake sequence stops the moment the TV is READY.

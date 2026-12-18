@@ -833,8 +833,9 @@ public class MainActivity extends Activity implements TvConnection.Listener {
      * TV's network. Silently sending a packet into the void would look like a broken button.
      */
     private void wake(final TvStore.Device device, boolean announce) {
-        if (!wakeGuard.begin()) {
-            // One attempt at a time: a second press during a wake sends nothing.
+        if (!wakeGuard.begin(announce)) {
+            // A second press while a wake is running sends nothing. The app's own attempt never
+            // reaches here with announce=false blocking it.
             return;
         }
         byte[] mac = WakeOnLan.parseMac(device.mac);
@@ -879,19 +880,22 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         if (connectedDot != null) {
             connectedDot.setBackground(Ui.circle(StatusColor.TRYING));
         }
-        // One attempt at a time, shown: the button goes dim and stops taking presses until the TV
-        // is up or the attempt has finished.
-        setPowerEnabled(false);
+        // One press at a time, shown: the button goes dim and stops taking presses until the TV is
+        // up or the attempt has finished. The app's own attempt does not dim it.
+        if (announce) {
+            setPowerEnabled(false);
+        }
         CrashLog.log("wake " + WakeOnLan.formatMac(mac) + " via " + broadcast);
         recordWakeAttempt(WakeOnLan.formatMac(mac), broadcast, phone == null ? "" : phone[0]);
         new Thread(new Runnable() {
             @Override
             public void run() {
-                // The wake path only: one POWER key once a session exists, so a set whose network
-                // stack woke but whose panel did not gets the same request the physical remote
-                // sends. A session the app opened by itself never carries this.
-                connection.requestPowerOnBoot();
+                // The packet goes out first, unconditionally: a connect attempt the app started by
+                // itself must never stand between a press and its packet.
                 WakeOnLan.send(mac, broadcast, device.host);
+                // Then the flag: one POWER key once a session exists, so a set whose network stack
+                // woke but whose panel did not gets the request the physical remote sends.
+                connection.requestPowerOnBoot();
                 // Watch the state closely and stop the moment the set is READY. The old loop slept
                 // 1.5 s at a time and asked for a connection on every third pass, which closed the
                 // session that had just come up and started the whole wake again.

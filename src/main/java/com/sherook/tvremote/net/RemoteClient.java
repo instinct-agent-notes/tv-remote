@@ -159,6 +159,32 @@ public final class RemoteClient implements Closeable {
      */
     public void requestPowerOnBoot() {
         powerOnBoot = true;
+        // The set may have reported started=false before the press arrived, for instance on a
+        // session the app opened by itself. The key still goes out, once, on this socket.
+        sendPowerOnce();
+    }
+
+    /** One POWER key, once per session, and only when the wake path asked for it. */
+    private void sendPowerOnce() {
+        if (!powerOnBoot || powerOnSent) {
+            return;
+        }
+        if (output == null) {
+            // No session yet: the handshake calls this again when the set reports started=false.
+            return;
+        }
+        synchronized (this) {
+            if (powerOnSent) {
+                return;
+            }
+            powerOnSent = true;
+        }
+        try {
+            sendKey(KeyCodes.POWER);
+            ProtoLog.add("power key sent while started=false");
+        } catch (IOException e) {
+            ProtoLog.add("power key not sent: " + e.getClass().getSimpleName());
+        }
     }
 
     /** True while the TV has told us it is still starting up. */
@@ -370,17 +396,9 @@ public final class RemoteClient implements Closeable {
                 } else {
                     // started=false is the set saying it is booting, not that it refused us. This
                     // session is kept open and the handshake waits for it instead of reconnecting.
-                    if (powerOnBoot && !powerOnSent) {
-                        // The wake packet brought the set's network stack up; this is the one key
-                        // press that asks it to finish powering on. Sent once, on this socket.
-                        powerOnSent = true;
-                        try {
-                            sendKey(KeyCodes.POWER);
-                            ProtoLog.add("power key sent while started=false");
-                        } catch (IOException e) {
-                            ProtoLog.add("power key not sent: " + e.getClass().getSimpleName());
-                        }
-                    }
+                    // The wake packet brought the set's network stack up; this is the one key press
+                    // that asks it to finish powering on. Sent once, on this socket.
+                    sendPowerOnce();
                     if (!booting) {
                         booting = true;
                         bootingSince = System.currentTimeMillis();
