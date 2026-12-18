@@ -52,6 +52,9 @@ public class RemoteBootHoldTest {
     private final AtomicReference<Throwable> serverFailure = new AtomicReference<Throwable>();
     private final AtomicInteger accepts = new AtomicInteger();
     private final AtomicInteger bootSignals = new AtomicInteger();
+    /** Key codes the mock TV received after it reported started=true: must always be empty. */
+    private final java.util.List<Integer> keysAfterStart =
+            java.util.Collections.synchronizedList(new java.util.ArrayList<Integer>());
     /** Key codes the mock TV received while it was booting. */
     private final java.util.List<Integer> keysWhileBooting =
             java.util.Collections.synchronizedList(new java.util.ArrayList<Integer>());
@@ -138,7 +141,23 @@ public class RemoteBootHoldTest {
                     }
                     socket.setSoTimeout(15000);
                     Proto.writeDelimited(out, startFrame(true));
-                    Thread.sleep(300);
+                    // After started=true the phone must stop: no key, no second configure, nothing.
+                    socket.setSoTimeout(200);
+                    long after = System.currentTimeMillis() + 700;
+                    while (System.currentTimeMillis() < after) {
+                        try {
+                            byte[] frame = Proto.readDelimited(in);
+                            if (frame == null) {
+                                break;
+                            }
+                            RemoteMessages.Parsed message = RemoteMessages.parse(frame);
+                            if (message.field == RemoteMessages.F_KEY_INJECT) {
+                                keysAfterStart.add(message.keyCode);
+                            }
+                        } catch (java.net.SocketTimeoutException quiet) {
+                            // Silence is exactly what is expected here.
+                        }
+                    }
                     socket.close();
                 } catch (Throwable t) {
                     serverFailure.set(t);
@@ -258,6 +277,22 @@ public class RemoteBootHoldTest {
         remote.connect();
         assertEquals("a session the app opened by itself must never press a key",
                 0, keysWhileBooting.size());
+        remote.close();
+    }
+
+    @Test
+    public void nothingIsSentOrReopenedAfterTheTvStarts() throws Exception {
+        serve(BOOT_THEN_READY, 600);
+        RemoteClient remote = client();
+        remote.setHandshakeTimeoutMillis(500);
+        remote.setBootWaitMillis(5000);
+        remote.requestPowerOnBoot();
+        assertNotNull(remote.connect());
+        assertEquals("one session, never reopened", 1, accepts.get());
+        assertEquals("one key while booting", 1, keysWhileBooting.size());
+        Thread.sleep(400);
+        assertEquals("no key at all after started=true", 0, keysAfterStart.size());
+        assertEquals("still one session after started=true", 1, accepts.get());
         remote.close();
     }
 

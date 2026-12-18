@@ -777,6 +777,9 @@ public class MainActivity extends Activity implements TvConnection.Listener {
 
     // ---------------------------------------------------------------- wake on LAN
 
+    /** How long the wake sequence may keep asking for a connection after the packet. */
+    private static final long WAKE_WINDOW_MS = 18000L;
+
     /** When the power key was last pressed, so a dropped session is read as "the TV went off". */
     private long powerPressedAt;
 
@@ -862,18 +865,29 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                 // sends. A session the app opened by itself never carries this.
                 connection.requestPowerOnBoot();
                 WakeOnLan.send(mac, broadcast, device.host);
-                for (int attempt = 0; attempt < 12; attempt++) {
+                // Watch the state closely and stop the moment the set is READY. The old loop slept
+                // 1.5 s at a time and asked for a connection on every third pass, which closed the
+                // session that had just come up and started the whole wake again.
+                long wakeStarted = android.os.SystemClock.elapsedRealtime();
+                while (true) {
+                    TvConnection.State state = connection.state();
+                    long elapsed = android.os.SystemClock.elapsedRealtime() - wakeStarted;
+                    com.sherook.tvremote.app.WakeRetry.Step step =
+                            com.sherook.tvremote.app.WakeRetry.step(
+                                    state == TvConnection.State.READY,
+                                    state == TvConnection.State.CONNECTING,
+                                    elapsed, WAKE_WINDOW_MS);
+                    if (step == com.sherook.tvremote.app.WakeRetry.Step.STOP) {
+                        break;
+                    }
+                    if (step == com.sherook.tvremote.app.WakeRetry.Step.CONNECT) {
+                        connection.requestConnect(device.host);
+                    }
                     try {
-                        Thread.sleep(1500);
+                        Thread.sleep(250);
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
                         break;
-                    }
-                    if (connection.state() == TvConnection.State.READY) {
-                        break;
-                    }
-                    if (attempt % 3 == 0) {
-                        connection.requestConnect(device.host);
                     }
                 }
                 runOnUiThread(new Runnable() {

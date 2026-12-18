@@ -139,6 +139,10 @@ public final class TvConnection {
             if (retrySuppressed) {
                 return;
             }
+            if (state == State.READY) {
+                // The session is up. Asking for another one would close the one that works.
+                return;
+            }
             if (loopRunning && host != null && host.equals(lastHost)) {
                 return;
             }

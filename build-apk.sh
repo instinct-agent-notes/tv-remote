@@ -19,7 +19,7 @@ $BT/aapt2 link -o "$OUT/app-unsigned.apk" \
   --manifest src/main/AndroidManifest.xml \
   --java build/gen \
   --min-sdk-version $MIN_SDK --target-sdk-version $TARGET_SDK \
-  --version-code 32 --version-name 1.2.8 \
+  --version-code 33 --version-name 1.2.9 \
   "$OUT/res.zip"
 
 javac -source 8 -target 8 -bootclasspath "$ANDROID_JAR:$BT/core-lambda-stubs.jar" -classpath "$ANDROID_JAR" \

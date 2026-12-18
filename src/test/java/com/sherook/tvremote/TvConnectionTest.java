@@ -111,6 +111,27 @@ public class TvConnectionTest {
     }
 
     @Test
+    public void aReadySessionIsNeverReplacedByARequestConnect() throws Exception {
+        final List<FakeSession> opened = new ArrayList<FakeSession>();
+        TvConnection connection = new TvConnection(new TvConnection.Factory() {
+            @Override
+            public TvConnection.Session open(String host) {
+                FakeSession session = new FakeSession(false);
+                opened.add(session);
+                return session;
+            }
+        });
+        connection.setRetryBackoffMillis(5, 5);
+        connection.requestConnect("127.0.0.1");
+        awaitState(connection, TvConnection.State.READY);
+        connection.requestConnect("127.0.0.1");
+        Thread.sleep(100);
+        assertEquals("the live session must not be closed and replaced", 1, opened.size());
+        assertTrue("the live session must still be open", opened.get(0).open);
+        assertEquals(TvConnection.State.READY, connection.state());
+    }
+
+    @Test
     public void noSessionMeansNoCommands() {
         TvConnection connection = connectionWith(null);
         assertEquals(TvConnection.State.NONE, connection.state());

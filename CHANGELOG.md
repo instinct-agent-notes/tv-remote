@@ -4,6 +4,22 @@ This repository starts at 1.2.0. Earlier builds (1.0.0 to 1.1.12) were shipped a
 the project was developed without version control, so they have no tags, commits or diffs here. Their
 notes are reconstructed from the build reports sent with each one, in [HISTORY.md](HISTORY.md).
 
+## 1.2.9 - versionCode 33
+
+One change: the wake sequence stops the moment the TV is READY.
+
+- **When `started=true` arrives, the sequence is over.** No further wake packets, no request for a
+  connection, and the session that just came up is left alone. 1.2.8 kept asking on a fixed cadence
+  and, four seconds after the set had come up, closed the session that was working and sent the
+  whole packet set again.
+- **`requestConnect` now returns early when the session is READY**, so no caller anywhere can tear
+  down a live session by asking for another one.
+- **The sequence watches the state every 250 ms instead of sleeping 1.5 s at a time**, so it notices
+  READY within a quarter second rather than up to a second and a half later. The window is still
+  eighteen seconds and the packets sent are unchanged.
+- Everything else is 1.2.8, unchanged: the packet targets, the boot hold, the one POWER key, the
+  plain sentences, the power button. No typing work, no reachability probe, no new screens.
+
 ## 1.2.8 - versionCode 32
 
 One change: one POWER key on the wake path, before the TV reports started=true.
