@@ -17,8 +17,11 @@ One change: the wake sequence stops the moment the TV is READY.
 - **The sequence watches the state every 250 ms instead of sleeping 1.5 s at a time**, so it notices
   READY within a quarter second rather than up to a second and a half later. The window is still
   eighteen seconds and the packets sent are unchanged.
+- **The power button is disabled while a wake attempt is running**, and dimmed so it is visibly off.
+  It comes back when the TV is READY, or when the attempt ends with its plain sentence. A second
+  press during a wake sends nothing at all.
 - Everything else is 1.2.8, unchanged: the packet targets, the boot hold, the one POWER key, the
-  plain sentences, the power button. No typing work, no reachability probe, no new screens.
+  plain sentences. No typing work, no reachability probe, no new screens.
 
 ## 1.2.8 - versionCode 32
 

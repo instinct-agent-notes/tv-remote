@@ -310,6 +310,16 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         builtRevision = com.sherook.tvremote.app.Appearance.revision();
     }
 
+    /** Shows the power button as usable or not, dimming it while a wake attempt is running. */
+    private void setPowerEnabled(boolean enabled) {
+        ImageButton button = powerButton;
+        if (button == null) {
+            return;
+        }
+        button.setEnabled(enabled);
+        button.setAlpha(enabled ? 1f : 0.4f);
+    }
+
     private View statusView() {
         statusLabel = new TextView(this);
         statusLabel.setTextColor(Ui.TEXT_DIM);
@@ -336,6 +346,7 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 56)));
 
         ImageButton power = Ui.iconButton(this, R.drawable.ic_power, 44, Ui.SURFACE_RAISED, Ui.ACCENT);
+        powerButton = power;
         power.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -777,6 +788,13 @@ public class MainActivity extends Activity implements TvConnection.Listener {
 
     // ---------------------------------------------------------------- wake on LAN
 
+    /** One wake attempt at a time: the power button is refused while one is running. */
+    private final com.sherook.tvremote.app.WakeGuard wakeGuard =
+            new com.sherook.tvremote.app.WakeGuard();
+
+    /** The power button, so it can be shown disabled while a wake is running. */
+    private ImageButton powerButton;
+
     /** How long the wake sequence may keep asking for a connection after the packet. */
     private static final long WAKE_WINDOW_MS = 18000L;
 
@@ -815,6 +833,10 @@ public class MainActivity extends Activity implements TvConnection.Listener {
      * TV's network. Silently sending a packet into the void would look like a broken button.
      */
     private void wake(final TvStore.Device device, boolean announce) {
+        if (!wakeGuard.begin()) {
+            // One attempt at a time: a second press during a wake sends nothing.
+            return;
+        }
         byte[] mac = WakeOnLan.parseMac(device.mac);
         if (mac == null) {
             // Nothing valid to send. Say exactly that, rather than pretending to try.
@@ -827,6 +849,7 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                         .setPositiveButton("OK", null)
                         .show();
             }
+            wakeGuard.end();
             return;
         }
 
@@ -842,6 +865,7 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                         .setPositiveButton("OK", null)
                         .show();
             }
+            wakeGuard.end();
             return;
         }
 
@@ -855,6 +879,9 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         if (connectedDot != null) {
             connectedDot.setBackground(Ui.circle(StatusColor.TRYING));
         }
+        // One attempt at a time, shown: the button goes dim and stops taking presses until the TV
+        // is up or the attempt has finished.
+        setPowerEnabled(false);
         CrashLog.log("wake " + WakeOnLan.formatMac(mac) + " via " + broadcast);
         recordWakeAttempt(WakeOnLan.formatMac(mac), broadcast, phone == null ? "" : phone[0]);
         new Thread(new Runnable() {
@@ -897,6 +924,8 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                         // set boots. That is not "it did not answer", so leave the status alone.
                         boolean stillTrying = connection.state() == TvConnection.State.CONNECTING;
                         waking = false;
+                        wakeGuard.end();
+                        setPowerEnabled(true);
                         if (statusLabel != null && connection.state() != TvConnection.State.READY
                                 && !stillTrying) {
                             // Three different truths, three different sentences: a packet went out
@@ -1012,6 +1041,11 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         }
         if (connectedDot != null) {
             connectedDot.setBackground(Ui.circle(StatusColor.forState(state)));
+        }
+        if (state == TvConnection.State.READY && wakeGuard.isActive()) {
+            // The TV came up: the attempt is over and the button works again.
+            wakeGuard.end();
+            setPowerEnabled(true);
         }
         boolean justPoweredOff = powerPressedAt > 0
                 && android.os.SystemClock.elapsedRealtime() - powerPressedAt < 20000;
