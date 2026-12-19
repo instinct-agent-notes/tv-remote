@@ -261,6 +261,20 @@ public final class RemoteClient implements Closeable {
         }
     }
 
+    /**
+     * The log line for a text field event: never its content.
+     *
+     * <p>The TV's field value is what the person typed, which can be an email address, a search or a
+     * password. The diagnostics screen can share the log, so only the shape of the event is
+     * recorded: whether the field is focused, how long the label and value were, and the counter.
+     */
+    public static String textFieldLogLine(boolean focused, String label, String value, int counter) {
+        return "TV text field: focused=" + focused
+                + " labelChars=" + (label == null ? 0 : label.length())
+                + " valueChars=" + (value == null ? 0 : value.length())
+                + " counter=" + counter;
+    }
+
     private void readLoop() {
         Throwable failure = null;
         final InputStream stream = input;
@@ -426,9 +440,8 @@ public final class RemoteClient implements Closeable {
                 boolean focused = message.textFieldLabel != null
                         || (message.textFieldValue != null && message.textFieldValue.length() > 0)
                         || message.textFieldCounter > 0;
-                ProtoLog.add("TV text field: focused=" + focused
-                        + " label=" + message.textFieldLabel
-                        + " value=" + message.textFieldValue);
+                ProtoLog.add(textFieldLogLine(focused, message.textFieldLabel,
+                        message.textFieldValue, message.textFieldCounter));
                 if (imeListener != null) {
                     imeListener.onTextField(focused, message.textFieldLabel);
                 }
