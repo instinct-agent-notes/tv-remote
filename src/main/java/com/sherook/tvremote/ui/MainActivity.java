@@ -762,7 +762,9 @@ public class MainActivity extends Activity implements TvConnection.Listener {
 
             @Override
             public void startVoice() {
-                startVoice();
+                // Without the qualifier this calls the anonymous class's own method, which is this
+                // one, and recurses until the app dies with StackOverflowError.
+                MainActivity.this.startVoice();
             }
 
             @Override
