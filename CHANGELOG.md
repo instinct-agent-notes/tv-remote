@@ -4,6 +4,77 @@ This repository starts at 1.2.0. Earlier builds (1.0.0 to 1.1.12) were shipped a
 the project was developed without version control, so they have no tags, commits or diffs here. Their
 notes are reconstructed from the build reports sent with each one, in [HISTORY.md](HISTORY.md).
 
+## 1.2.14 - versionCode 38
+
+One change: the typing sheet no longer opens itself when it has nothing to open for.
+
+- **The first field announcement of a session is a snapshot, not a request.** When a session comes up
+  the TV re-announces whatever field it already has. 1.2.13 treated that as a fresh focus and opened
+  the sheet on its own when the app was reopened. It is now recorded as the known field and nothing
+  opens.
+- **Only a real change opens it**: a different field, a field after the TV reported the previous one
+  gone, and only while the app is in front. Resuming the app and reconnecting never open it, and a
+  field he closed stays closed.
+- The sheet still shows the TV's text whenever it is open, snapshot or not.
+
+## 1.2.13 - versionCode 37
+
+Two changes: the typing sheet opens by itself when the TV has a text field, and it shows the text
+already in that field.
+
+- **The sheet opens when the TV asks for text.** When a field on the TV gains focus the app now opens
+  the typing sheet on its own, instead of waiting for the keyboard button. It stays shut unless the
+  app is in front and focused, so it cannot pop over a dialog or from the background, and once it has
+  been closed for a field it does not come back for that field. A different field, or the same one
+  after it closed, may open it again.
+- **The TV's own text is in the box.** The field's current value and its label are shown when the
+  sheet opens, and the box follows what the TV reports. While the phone's box has focus the phone's
+  text wins, because the TV's echo is behind the typing; when the box is not focused the TV's version
+  is adopted.
+
+## 1.2.12 - versionCode 36
+
+One change: typing to the TV now carries the counters the TV asked for, which is why text was
+disappearing into a set that never complained.
+
+- **Text edits echo the TV's own IME counters.** The set sends its live `ime_counter` and
+  `field_counter` in field 20 when a text field comes up. The parser had no case for that message, so
+  every edit we sent carried `field_counter` 0 and a counter we made up ourselves, and the TV threw
+  each one away without an error. That is exactly what "type and nothing appears" looks like.
+- **Field 21's counters are now a fallback only.** They arrive as a stale placeholder on real
+  hardware, so they are used only when the TV has never sent field 20.
+- **Typing goes out as batch edits (field 21)**, the channel the protocol defines for text, instead
+  of a phone-sent field 20, which no capture shows a TV accepting.
+- **The protocol log now says what happened**: each text edit logs the `ime_counter` and
+  `field_counter` it used, and each field-21 echo from the TV logs whether the field counter moved
+  forward. An advanced counter means the TV took the edit; unchanged means it did not.
+- Unhandled TV messages now log their byte length too (field 24 still shows up and is still
+  unidentified in the public protocol).
+
+## 1.2.11 - versionCode 35
+
+Five changes: the microphone is gone, and four connection fixes.
+
+- **The microphone is removed.** The mic button in the text sheet, the mic key in the bottom grid,
+  the voice switch and voice-language row in settings, the speech request and its result handling,
+  the stored preference behind them and the mic icon are all gone. Voice input was the thing that
+  made the app re-enter its own result handling and crash (issue #1); it is removed rather than
+  patched.
+- **The TV's certificate is pinned (issue #5).** The remote port no longer trusts any certificate.
+  The phone stores the TV's SHA-256 fingerprint and compares it on every connection. A TV paired
+  before this build has no stored fingerprint, so the first certificate it presents is accepted once
+  and remembered: the existing pairing keeps working, and only a mismatch after that is refused,
+  with a plain sentence and the offer to pair again. The cipher list is now an allowlist, and the
+  plain socket is closed when TLS setup fails.
+- **The power key is never sent to a TV that is already on (issue #2).** The app acts only on the TV
+  itself reporting `started=false`, never on a connecting or unknown state. A press with no ready
+  session still sends the wake packet and the key, exactly as 1.2.10 does.
+- **A replaced session can no longer disconnect the live one (issue #3).** Callbacks carry the
+  session that produced them, and a late callback from an old session is ignored.
+- **The read loop is a loop again (issue #4).** No recursion per message, one disconnect report per
+  session, a timeout in the middle of a message is reported as such instead of being misread, and a
+  write to a dead socket now ends the session instead of leaving it looking connected.
+
 ## 1.2.10 - versionCode 34
 
 One change: a press always wakes the TV, even while the app's own connect is running.

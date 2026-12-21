@@ -72,8 +72,11 @@ public class MainActivity extends Activity implements TvConnection.Listener {
     private TextSheet textSheet;
     private boolean textFieldReady;
     private String textFieldLabel;
+    private String textFieldValue = "";
+    /** When the typing sheet may open on its own, and when it must stay shut. */
+    private final com.sherook.tvremote.app.ImeSheetPolicy imePolicy =
+            new com.sherook.tvremote.app.ImeSheetPolicy();
     private boolean waking;
-    private static final int REQUEST_SPEECH = 2;
 
     /** How long one look-for-the-TV pass runs before it gives up and stops browsing. */
     private static final long HOST_REFRESH_MS = 12000;
@@ -119,7 +122,10 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                         new Runnable() {
                             @Override
                             public void run() {
-                                if (!isFinishing() && connection.state() != TvConnection.State.READY) {
+                                // Only with positive evidence the set is off. A TV that is on but
+                                // slow to answer is CONNECTING too, and a POWER key would turn it
+                                // off; 1.2.10 did exactly that three seconds after launch.
+                                if (!isFinishing() && connection.evidenceTvIsOff()) {
                                     wake(device, false);
                                 }
                             }
@@ -578,8 +584,8 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         gridParams.rightMargin = Ui.dp(this, 10);
         grid.setLayoutParams(gridParams);
         int[] icons = {R.drawable.ic_home, R.drawable.ic_menu, R.drawable.ic_keyboard,
-                R.drawable.ic_back, R.drawable.ic_mic, R.drawable.ic_mute};
-        int[] codes = {KeyCodes.HOME, KeyCodes.MENU, -1, KeyCodes.BACK, -2, KeyCodes.MUTE};
+                R.drawable.ic_back, R.drawable.ic_mute};
+        int[] codes = {KeyCodes.HOME, KeyCodes.MENU, -1, KeyCodes.BACK, KeyCodes.MUTE};
         int perRow = com.sherook.tvremote.app.LayoutSpec.gridColumns(screenWidthDp(),
                 com.sherook.tvremote.app.Appearance.snapshot());
         int buttonDp = buttonSizeDp(perRow);
@@ -621,8 +627,6 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                 public void onClick(View v) {
                     if (keyCode == -1) {
                         openTextSheet();
-                    } else if (keyCode == -2) {
-                        showMicrophoneNotice();
                     } else {
                         sendKey(keyCode);
                     }
@@ -716,18 +720,40 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         return half;
     }
 
-    // ---------------------------------------------------------------- text and voice
+    // ---------------------------------------------------------------- text
 
     @Override
-    public void onTextField(boolean focused, String label) {
+    public void onTextField(boolean focused, String label, String value) {
         if (isFinishing() || isDestroyed()) {
             return;
         }
         textFieldReady = focused;
         textFieldLabel = label;
+        textFieldValue = value == null ? "" : value;
         if (textSheet != null && textSheet.isShowing()) {
-            textSheet.updateState(focused, label);
+            textSheet.updateState(focused, label, textFieldValue);
+        } else if (focused) {
+            // The TV has a field open: offer the keyboard, unless something else has the screen.
+            if (imePolicy.shouldOpen(fieldKey(label), canOpenSheetNow())) {
+                openTextSheet();
+            }
         }
+        if (!focused) {
+            imePolicy.onFieldClosed();
+        }
+    }
+
+    /** What the TV calls this field. Apps that do not name one all share a placeholder. */
+    private static String fieldKey(String label) {
+        return label == null || label.trim().length() == 0 ? "the TV's text field" : label.trim();
+    }
+
+    /** True only when a dialog of ours would not be taking the screen from something else. */
+    private boolean canOpenSheetNow() {
+        return !isFinishing() && !isDestroyed()
+                && hasWindowFocus()
+                && connection.state() == TvConnection.State.READY
+                && connection.imeAvailable();
     }
 
     private void openTextSheet() {
@@ -760,31 +786,17 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                 return connection.send(KeyCodes.ENTER) == TvConnection.SendResult.SENT;
             }
 
-            @Override
-            public void startVoice() {
-                startVoice();
-            }
 
             @Override
             public void onClosed() {
                 textSheet = null;
+                // Closing it is a decision: the same field must not bring it back.
+                imePolicy.onSheetClosed(fieldKey(textFieldLabel));
             }
-        }, textFieldReady, textFieldLabel);
+        }, textFieldReady, textFieldLabel, textFieldValue);
         textSheet.show();
     }
 
-    /** The phone's speech recognition; the app itself never records audio. */
-    private void startVoice() {
-        try {
-            Intent intent = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            intent.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say what to type");
-            startActivityForResult(intent, REQUEST_SPEECH);
-        } catch (RuntimeException e) {
-            toast("No speech recognition app on this phone");
-        }
-    }
 
     // ---------------------------------------------------------------- wake on LAN
 
@@ -893,9 +905,11 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                 // The packet goes out first, unconditionally: a connect attempt the app started by
                 // itself must never stand between a press and its packet.
                 WakeOnLan.send(mac, broadcast, device.host);
-                // Then the flag: one POWER key once a session exists, so a set whose network stack
-                // woke but whose panel did not gets the request the physical remote sends.
-                connection.requestPowerOnBoot();
+                // The power key belongs to a press. The launch path never asks for it, because the
+                // set may simply be on and slow, and a POWER key would turn it off.
+                if (announce) {
+                    connection.requestPowerOnBoot();
+                }
                 // Watch the state closely and stop the moment the set is READY. The old loop slept
                 // 1.5 s at a time and asked for a connection on every third pass, which closed the
                 // session that had just come up and started the whole wake again.
@@ -995,13 +1009,6 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                 .show();
     }
 
-    private void showMicrophoneNotice() {
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("Microphone")
-                .setMessage("Voice search is a streamed audio session in the protocol, not a single key. It is not part of this version.")
-                .setPositiveButton("OK", null)
-                .show();
-    }
 
     // ---------------------------------------------------------------- actions
 
@@ -1045,6 +1052,10 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         }
         if (connectedDot != null) {
             connectedDot.setBackground(Ui.circle(StatusColor.forState(state)));
+        }
+        if (state == TvConnection.State.READY) {
+            // A new session re-announces the field the TV already has: a snapshot, not a request.
+            imePolicy.onSessionReady();
         }
         if (state == TvConnection.State.READY && wakeGuard.isActive()) {
             // The TV came up: the attempt is over and the button works again.
@@ -1272,16 +1283,6 @@ public class MainActivity extends Activity implements TvConnection.Listener {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQUEST_SPEECH) {
-            if (resultCode == RESULT_OK && data != null) {
-                java.util.ArrayList<String> results =
-                        data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
-                if (results != null && !results.isEmpty() && textSheet != null) {
-                    textSheet.setVoiceText(results.get(0));
-                }
-            }
-            return;
-        }
         if (requestCode == REQUEST_PAIR && resultCode == RESULT_OK && data != null) {
             String host = data.getStringExtra(PairActivity.EXTRA_HOST);
             String name = data.getStringExtra(PairActivity.EXTRA_NAME);
@@ -1327,6 +1328,9 @@ public class MainActivity extends Activity implements TvConnection.Listener {
     @Override
     protected void onResume() {
         super.onResume();
+        // Coming back to the app is not a request for text: the TV's next announcement is a
+        // snapshot of whatever field it already has, and must not open the sheet.
+        imePolicy.onSessionReady();
         try {
             connection.resume();
         } catch (Throwable ignored) {

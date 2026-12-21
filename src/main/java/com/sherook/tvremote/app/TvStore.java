@@ -149,6 +149,42 @@ public final class TvStore {
         return devices;
     }
 
+    /** The fingerprint stored for this address, or an empty string when there is none. */
+    public String fingerprintFor(String host) {
+        if (host == null) {
+            return "";
+        }
+        for (Device device : devices()) {
+            if (host.equals(device.host)) {
+                return device.fingerprint == null ? "" : device.fingerprint;
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Pins a TV that was paired before fingerprints were stored.
+     *
+     * <p>Called once, the first time a session reaches a TV whose entry has no fingerprint, so the
+     * existing pairing keeps working and is pinned from then on. A later mismatch is refused.
+     */
+    public void rememberFingerprint(String host, String fingerprint) {
+        if (host == null || fingerprint == null || fingerprint.length() == 0) {
+            return;
+        }
+        Device current = null;
+        for (Device device : devices()) {
+            if (host.equals(device.host)) {
+                current = device;
+                break;
+            }
+        }
+        if (current == null || current.fingerprint.length() > 0) {
+            return;
+        }
+        remember(new Device(current.host, current.name, fingerprint, current.mac, current.macSource));
+    }
+
     public void remember(Device device) {
         List<Device> devices = devices();
         List<Device> updated = new ArrayList<Device>();

@@ -312,21 +312,11 @@ def textsheet():
             d.line([(caret, px(fy + 13)), (caret, px(fy + 35))], fill=rgb(ACC), width=px(1.6))
         else:
             label(d, ox + 34, fy + 24, 'Type here', 15, DIM, 'lm')
-        # mic + send
+        # send
         ay = fy + 62
-        d.ellipse([px(ox + 20), px(ay), px(ox + 72), px(ay + 52)], fill=rgb(RAISED))
-        # mic glyph
-        d.rounded_rectangle([px(ox + 40), px(ay + 13), px(ox + 52), px(ay + 30)], radius=px(6),
-                            fill=rgb(ACC))
-        d.arc([px(ox + 34), px(ay + 22), px(ox + 58), px(ay + 38)], 0, 180, fill=rgb(ACC),
-              width=px(1.8))
-        d.line([px(ox + 46), px(ay + 38), px(ox + 46), px(ay + 42)], fill=rgb(ACC), width=px(1.8))
-        send_x0, send_x1 = ox + 84, ox + frame_w - 20
+        send_x0, send_x1 = ox + 20, ox + frame_w - 20
         rr(d, (send_x0, ay + 4, send_x1, ay + 48), 22, ACC)
         label(d, (send_x0 + send_x1) / 2, ay + 26, 'Send to the TV', 14, ON_ACC, 'mm', bold=1)
-        label(d, cx, ay + 52 + 12 + 6,
-              "Dictation uses the phone's speech recognition; the words", 10, DIM, 'mm')
-        label(d, cx, ay + 52 + 12 + 22, "land here before they are sent.", 10, DIM, 'mm')
 
     sheet(0, True, 'stranger things')
     sheet(frame_w + gap, False, '')
@@ -402,7 +392,7 @@ def remote(offline=False, status='Connected', dot=0x2FD35B, path='remote-render-
     grid_left = side + pill_w + 10
     grid_right = W - side - pill_w - 10
     bw = 54
-    for ri, names in enumerate([['home', 'menu', 'keyboard'], ['back', 'mic', 'mute']]):
+    for ri, names in enumerate([['home', 'menu', 'keyboard'], ['back', 'mute']]):
         total = len(names) * bw + (len(names) - 1) * 8
         gx = (grid_left + grid_right) / 2 - total / 2
         gy = by + 200 / 2 - (2 * bw + 10) / 2 + ri * (bw + 10)
@@ -415,9 +405,6 @@ def remote(offline=False, status='Connected', dot=0x2FD35B, path='remote-render-
                 d.rectangle([px(mx - 6), px(myy), px(mx + 6), px(myy + 9)], fill=rgb(TEXT))
             elif name == 'back':
                 chevron(d, mx, myy, 16, 'left', TEXT, 2.2)
-            elif name == 'mic':
-                rr(d, (mx - 4, myy - 10, mx + 4, myy + 3), 4, TEXT, None)
-                d.arc([px(mx - 8), px(myy - 4), px(mx + 8), px(myy + 12)], 0, 180, fill=rgb(TEXT), width=px(2))
             elif name == 'mute':
                 d.polygon([(px(mx - 9), px(myy - 5)), (px(mx - 3), px(myy - 5)), (px(mx + 3), px(myy - 10)), (px(mx + 3), px(myy + 10)), (px(mx - 3), px(myy + 5)), (px(mx - 9), px(myy + 5))], fill=rgb(TEXT))
                 d.line([(px(mx + 6), px(myy - 5)), (px(mx + 12), px(myy + 5))], fill=rgb(TEXT), width=px(2))

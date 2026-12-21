@@ -9,11 +9,13 @@ import java.io.IOException;
 public final class RemoteClientSession implements TvConnection.Session {
     private final RemoteClient client;
 
-    public RemoteClientSession(String host, Identity identity, final TvConnection connection) {
+    public RemoteClientSession(String host, Identity identity, final TvConnection connection,
+            String expectedFingerprint,
+            com.sherook.tvremote.net.Tls.FingerprintRecorder recorder) {
         this.client = new RemoteClient(host, identity, new RemoteClient.Listener() {
             @Override
             public void onReady(RemoteClient.DeviceInfo device) {
-                connection.markReady();
+                connection.markReady(RemoteClientSession.this);
             }
 
             @Override
@@ -32,13 +34,14 @@ public final class RemoteClientSession implements TvConnection.Session {
 
             @Override
             public void onDisconnected(Throwable cause) {
-                connection.markLost(TvConnection.plainFor(cause));
+                connection.markLost(RemoteClientSession.this, TvConnection.plainFor(cause));
             }
         });
+        client.setExpectedFingerprint(expectedFingerprint, recorder);
         client.setImeListener(new RemoteClient.ImeListener() {
             @Override
-            public void onTextField(boolean focused, String label) {
-                connection.onTextField(focused, label);
+            public void onTextField(boolean focused, String label, String value) {
+                connection.onTextField(focused, label, value);
             }
         });
     }

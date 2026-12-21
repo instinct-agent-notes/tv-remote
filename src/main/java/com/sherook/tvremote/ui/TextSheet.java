@@ -39,8 +39,6 @@ final class TextSheet {
         /** Commits the field on the TV, the way Enter does. */
         boolean sendEnter();
 
-        void startVoice();
-
         void onClosed();
     }
 
@@ -60,12 +58,17 @@ final class TextSheet {
             new com.sherook.tvremote.app.TypeQueue();
     private boolean fieldReady;
     private String label;
+    /** True while the sheet is copying the TV's text into its own field, so it sends nothing. */
+    private boolean adopting;
+    /** The text the TV reported, so a repeated report changes nothing. */
+    private String tvText = "";
 
-    TextSheet(Activity activity, Host host, boolean fieldReady, String label) {
+    TextSheet(Activity activity, Host host, boolean fieldReady, String label, String value) {
         this.activity = activity;
         this.host = host;
         this.fieldReady = fieldReady;
         this.label = label;
+        this.tvText = value == null ? "" : value;
 
         dialog = new Dialog(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -142,7 +145,7 @@ final class TextSheet {
         sheet.addView(field, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // mic + send
+        // send
         LinearLayout actions = new LinearLayout(activity);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.CENTER_VERTICAL);
@@ -150,17 +153,6 @@ final class TextSheet {
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 52));
         actionsParams.topMargin = Ui.dp(activity, 14);
         actions.setLayoutParams(actionsParams);
-
-        ImageButton mic = Ui.iconButton(activity, R.drawable.ic_mic, 52, Ui.SURFACE_RAISED, Ui.ACCENT);
-        mic.setContentDescription("Dictate");
-        mic.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                host.startVoice();
-            }
-        });
-        actions.addView(mic, new LinearLayout.LayoutParams(
-                Ui.dp(activity, 52), Ui.dp(activity, 52)));
 
         TextView send = new TextView(activity);
         send.setText("Send to the TV");
@@ -181,15 +173,6 @@ final class TextSheet {
         });
         actions.addView(send, sendParams);
         sheet.addView(actions);
-
-        TextView hint = new TextView(activity);
-        hint.setText("Dictation uses the phone's speech recognition; the words land here before they are sent.");
-        hint.setTextColor(Ui.TEXT_DIM);
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, Ui.dp(activity, 12), 0, 0);
-        Ui.applyFont(hint);
-        sheet.addView(hint);
 
         dialog.setContentView(sheet);
         Window window = dialog.getWindow();
@@ -213,11 +196,39 @@ final class TextSheet {
 
             @Override
             public void afterTextChanged(Editable s) {
+                if (adopting) {
+                    return;
+                }
                 onTyped(s.toString());
             }
         });
 
-        updateState(fieldReady, label);
+        adoptTvText(tvText);
+        updateState(fieldReady, label, tvText);
+    }
+
+    /**
+     * Puts the TV's own field text in the box, so he sees what is already on the set.
+     *
+     * <p>While he is typing here the TV's echo is behind him, so his text wins; once the field loses
+     * focus, the TV's version is adopted again.
+     */
+    void adoptTvText(String value) {
+        String incoming = value == null ? "" : value;
+        tvText = incoming;
+        if (incoming.equals(field.getText().toString())) {
+            lastSent = incoming;
+            return;
+        }
+        if (field.hasFocus()) {
+            return;
+        }
+        adopting = true;
+        field.setText(incoming);
+        field.setSelection(incoming.length());
+        adopting = false;
+        lastSent = incoming;
+        queue.reset();
     }
 
     void show() {
@@ -235,24 +246,14 @@ final class TextSheet {
         host.onClosed();
     }
 
-    /** Fills the field with dictated text without sending it yet. */
-    void setVoiceText(String text) {
-        if (text == null) {
-            return;
-        }
-        field.setText(text);
-        field.setSelection(field.getText().length());
-        if (com.sherook.tvremote.app.Appearance.voiceSendsAutomatically()) {
-            flush();
-            dismiss();
-        }
-    }
-
     /** The TV showed or dropped its text field. */
-    void updateState(boolean ready, String label) {
+    void updateState(boolean ready, String label, String value) {
         boolean wasReady = fieldReady;
         fieldReady = ready;
         this.label = label;
+        if (value != null) {
+            adoptTvText(value);
+        }
         if (status != null) {
             if (ready) {
                 status.setText(label == null || label.length() == 0

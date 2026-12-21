@@ -10,7 +10,7 @@ javac -d build/classes $(find src/main/java/com/sherook/tvremote/proto src/main/
   src/main/java/com/sherook/tvremote/ui/Theme.java src/main/java/com/sherook/tvremote/app/SettingsSnapshot.java \
   src/main/java/com/sherook/tvremote/app/LayoutSpec.java src/main/java/com/sherook/tvremote/app/ScanWindow.java src/main/java/com/sherook/tvremote/app/StatusColor.java src/main/java/com/sherook/tvremote/app/TextFit.java src/main/java/com/sherook/tvremote/app/DpadGeometry.java src/main/java/com/sherook/tvremote/app/WakeOnLan.java src/main/java/com/sherook/tvremote/app/WakeRetry.java src/main/java/com/sherook/tvremote/app/WakeGuard.java \
   src/main/java/com/sherook/tvremote/app/DeviceMatch.java src/main/java/com/sherook/tvremote/app/PairingFlow.java \
-  src/main/java/com/sherook/tvremote/app/TypeQueue.java src/main/java/com/sherook/tvremote/app/PointerSpeed.java src/main/java/com/sherook/tvremote/app/KeyRepeat.java
+  src/main/java/com/sherook/tvremote/app/TypeQueue.java src/main/java/com/sherook/tvremote/app/PointerSpeed.java src/main/java/com/sherook/tvremote/app/KeyRepeat.java src/main/java/com/sherook/tvremote/app/ImeSheetPolicy.java
 javac -cp build/classes:libs/junit-4.13.2.jar -d build/test-classes $(find src/test/java -name '*.java')
 java -cp "build/classes:build/test-classes:src/test/resources:libs/junit-4.13.2.jar:libs/hamcrest-core-1.3.jar" \
   org.junit.runner.JUnitCore \
@@ -40,4 +40,5 @@ java -cp "build/classes:build/test-classes:src/test/resources:libs/junit-4.13.2.
   com.sherook.tvremote.ArpTableTest \
   com.sherook.tvremote.TypeQueueTest \
   com.sherook.tvremote.PointerSpeedTest \
-  com.sherook.tvremote.KeyRepeatTest
+  com.sherook.tvremote.KeyRepeatTest \
+  com.sherook.tvremote.ImeSheetPolicyTest
