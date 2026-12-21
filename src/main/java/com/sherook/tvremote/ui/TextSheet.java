@@ -39,8 +39,6 @@ final class TextSheet {
         /** Commits the field on the TV, the way Enter does. */
         boolean sendEnter();
 
-        void startVoice();
-
         void onClosed();
     }
 
@@ -60,12 +58,19 @@ final class TextSheet {
             new com.sherook.tvremote.app.TypeQueue();
     private boolean fieldReady;
     private String label;
+    /** True while the sheet is copying the TV's text into its own field, so it sends nothing. */
+    private boolean adopting;
+    /** The text the TV reported, so a repeated report changes nothing. */
+    private String tvText = "";
+    /** True once he has typed in this sheet: from then on his text wins over the TV's reports. */
+    private boolean typedSinceOpen;
 
-    TextSheet(Activity activity, Host host, boolean fieldReady, String label) {
+    TextSheet(Activity activity, Host host, boolean fieldReady, String label, String value) {
         this.activity = activity;
         this.host = host;
         this.fieldReady = fieldReady;
         this.label = label;
+        this.tvText = value == null ? "" : value;
 
         dialog = new Dialog(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -142,7 +147,7 @@ final class TextSheet {
         sheet.addView(field, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // mic + send
+        // send
         LinearLayout actions = new LinearLayout(activity);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.CENTER_VERTICAL);
@@ -150,17 +155,6 @@ final class TextSheet {
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 52));
         actionsParams.topMargin = Ui.dp(activity, 14);
         actions.setLayoutParams(actionsParams);
-
-        ImageButton mic = Ui.iconButton(activity, R.drawable.ic_mic, 52, Ui.SURFACE_RAISED, Ui.ACCENT);
-        mic.setContentDescription("Dictate");
-        mic.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                host.startVoice();
-            }
-        });
-        actions.addView(mic, new LinearLayout.LayoutParams(
-                Ui.dp(activity, 52), Ui.dp(activity, 52)));
 
         TextView send = new TextView(activity);
         send.setText("Send to the TV");
@@ -181,15 +175,6 @@ final class TextSheet {
         });
         actions.addView(send, sendParams);
         sheet.addView(actions);
-
-        TextView hint = new TextView(activity);
-        hint.setText("Dictation uses the phone's speech recognition; the words land here before they are sent.");
-        hint.setTextColor(Ui.TEXT_DIM);
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, Ui.dp(activity, 12), 0, 0);
-        Ui.applyFont(hint);
-        sheet.addView(hint);
 
         dialog.setContentView(sheet);
         Window window = dialog.getWindow();
@@ -213,11 +198,47 @@ final class TextSheet {
 
             @Override
             public void afterTextChanged(Editable s) {
+                if (adopting) {
+                    return;
+                }
                 onTyped(s.toString());
             }
         });
 
-        updateState(fieldReady, label);
+        adoptTvText(tvText);
+        updateState(fieldReady, label, tvText);
+    }
+
+    /**
+     * Puts the TV's own field text in the box, so he sees what is already on the set.
+     *
+     * <p>While he is typing here the TV's echo is behind him, so his text wins; once the field loses
+     * focus, the TV's version is adopted again.
+     */
+    void adoptTvText(String value) {
+        String incoming = value == null ? "" : value;
+        tvText = incoming;
+        String current = field.getText().toString();
+        if (incoming.equals(current)) {
+            lastSent = incoming;
+            return;
+        }
+        if (typedSinceOpen) {
+            if (incoming.equals(lastSent)) {
+                // The TV echoing what we just sent: nothing to do.
+                return;
+            }
+            if (!current.equals(lastSent)) {
+                // He has typed past what we sent; his text wins until the TV changes it under him.
+                return;
+            }
+        }
+        adopting = true;
+        field.setText(incoming);
+        field.setSelection(incoming.length());
+        adopting = false;
+        lastSent = incoming;
+        queue.reset();
     }
 
     void show() {
@@ -235,24 +256,14 @@ final class TextSheet {
         host.onClosed();
     }
 
-    /** Fills the field with dictated text without sending it yet. */
-    void setVoiceText(String text) {
-        if (text == null) {
-            return;
-        }
-        field.setText(text);
-        field.setSelection(field.getText().length());
-        if (com.sherook.tvremote.app.Appearance.voiceSendsAutomatically()) {
-            flush();
-            dismiss();
-        }
-    }
-
     /** The TV showed or dropped its text field. */
-    void updateState(boolean ready, String label) {
+    void updateState(boolean ready, String label, String value) {
         boolean wasReady = fieldReady;
         fieldReady = ready;
         this.label = label;
+        if (value != null) {
+            adoptTvText(value);
+        }
         if (status != null) {
             if (ready) {
                 status.setText(label == null || label.length() == 0
@@ -269,16 +280,20 @@ final class TextSheet {
         }
         // A field that came back gets whatever was typed while it was gone.
         if (ready && !wasReady) {
-            schedule();
+            String text = field.getText().toString();
+            if (!text.equals(lastSent)) {
+                lastSent = text;
+                host.sendText(text);
+            }
         }
     }
 
     /**
-     * Sends what was just typed, immediately.
+     * Sends what is in the box, as a replacement of the whole TV field.
      *
-     * <p>Adding characters goes out as field 20 injections, one keystroke at a time, so text appears
-     * on the TV while he types. Deleting or editing in the middle cannot be expressed as an injected
-     * key, so that resyncs the whole field instead.
+     * <p>The protocol's edit replaces the range it names, so the honest message is "the field now
+     * reads this": start 0, end the length the TV last reported, value the box's text. Sending a
+     * fragment at the end of the field made the TV append the whole value on every keystroke.
      */
     private void onTyped(String text) {
         if (!fieldReady) {
@@ -286,60 +301,13 @@ final class TextSheet {
             lastSent = "";
             return;
         }
-        if (text.length() > lastSent.length() && text.startsWith(lastSent)) {
-            String added = text.substring(lastSent.length());
-            lastSent = text;
-            String send = queue.enqueue(added);
-            if (send != null) {
-                sendNow(send);
-            }
+        if (text.equals(lastSent)) {
             return;
         }
+        typedSinceOpen = true;
         lastSent = text;
         queue.reset();
         host.sendText(text);
-    }
-
-    /** Sends one typed piece now; anything that piled up behind it goes next. */
-    private void sendNow(String text) {
-        final String value = text;
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                boolean ok = host.typeText(value);
-                String next = queue.sent();
-                while (next != null) {
-                    if (!host.typeText(next)) {
-                        break;
-                    }
-                    next = queue.sent();
-                }
-                if (!ok) {
-                    CrashLog.log("typing did not reach the TV");
-                }
-            }
-        }, "tv-type").start();
-    }
-
-    private void schedule() {
-        cancelPending();
-        if (!fieldReady) {
-            return;
-        }
-        pending = new Runnable() {
-            @Override
-            public void run() {
-                pending = null;
-                String text = field.getText().toString();
-                if (text.equals(lastSent)) {
-                    return;
-                }
-                if (host.sendText(text)) {
-                    lastSent = text;
-                }
-            }
-        };
-        handler.postDelayed(pending, DEBOUNCE_MS);
     }
 
     /**
@@ -351,11 +319,7 @@ final class TextSheet {
             status.setText("Open a text field on the TV first, then type here");
             return;
         }
-        String owed = queue.flush();
-        if (owed != null) {
-            host.typeText(owed);
-            queue.sent();
-        }
+        queue.reset();
         String text = field.getText().toString();
         if (!text.equals(lastSent)) {
             host.sendText(text);

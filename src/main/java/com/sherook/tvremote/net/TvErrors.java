@@ -31,6 +31,13 @@ public final class TvErrors {
         }
     }
 
+    /** Something answered on the TV's address with a certificate this phone never paired with. */
+    public static final class NotThePairedTvException extends IOException {
+        public NotThePairedTvException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
     /** The set answered, said it was booting, and never finished within the wait. */
     public static final class TvBootTimeoutException extends IOException {
         public TvBootTimeoutException(String message) {

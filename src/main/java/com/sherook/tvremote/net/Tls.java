@@ -34,7 +34,43 @@ public final class Tls {
     private Tls() {
     }
 
+    /** Called once with the fingerprint of a TV that had none stored, so the app can keep it. */
+    public interface FingerprintRecorder {
+        void remember(String fingerprint);
+    }
+
+    /**
+     * The suites the Android TV remote service actually negotiates.
+     *
+     * <p>An allowlist, not a denylist: anything the platform offers that is not named here stays
+     * off, so a NULL or anonymous suite can never be selected.
+     */
+    private static final String[] ALLOWED_SUITES = {
+            "TLS_AES_128_GCM_SHA256",
+            "TLS_AES_256_GCM_SHA384",
+            "TLS_CHACHA20_POLY1305_SHA256",
+            "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+            "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+            "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+            "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+            "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+            "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+    };
+
+    /** No pin: pairing and discovery have nothing to compare against yet. */
     public static SSLContext clientContext(Identity identity) throws GeneralSecurityException, IOException {
+        return clientContext(identity, "", null);
+    }
+
+    /**
+     * A context that accepts exactly one TV.
+     *
+     * <p>With a stored fingerprint, any other certificate is refused during the handshake. With an
+     * empty one, the first certificate seen is accepted and handed to the recorder once, so a TV
+     * paired before fingerprints were stored keeps working and is pinned from then on.
+     */
+    public static SSLContext clientContext(Identity identity, final String expectedFingerprint,
+            final FingerprintRecorder recorder) throws GeneralSecurityException, IOException {
         KeyStore keyStore = KeyStore.getInstance("PKCS12");
         keyStore.load(null, null);
         keyStore.setKeyEntry("client", identity.key(), KEYSTORE_PASSWORD.toCharArray(),
@@ -42,13 +78,29 @@ public final class Tls {
         KeyManagerFactory keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
         keyManagers.init(keyStore, KEYSTORE_PASSWORD.toCharArray());
 
-        TrustManager[] trustAll = new TrustManager[] {new X509TrustManager() {
+        TrustManager[] pinning = new TrustManager[] {new X509TrustManager() {
             @Override
             public void checkClientTrusted(X509Certificate[] chain, String authType) throws CertificateException {
             }
 
             @Override
-            public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
+            public void checkServerTrusted(X509Certificate[] chain, String authType)
+                    throws CertificateException {
+                if (chain == null || chain.length == 0) {
+                    throw new CertificateException("the TV presented no certificate");
+                }
+                String seen = ServerCertInfo.fingerprintOf(chain[0]);
+                String expected = expectedFingerprint == null ? "" : expectedFingerprint.trim();
+                if (expected.length() == 0) {
+                    // Nothing pinned yet: this is the TV the person paired with a moment ago.
+                    if (recorder != null && seen != null && seen.length() > 0) {
+                        recorder.remember(seen);
+                    }
+                    return;
+                }
+                if (seen == null || !seen.equalsIgnoreCase(expected)) {
+                    throw new CertificateException("not the paired TV");
+                }
             }
 
             @Override
@@ -58,7 +110,7 @@ public final class Tls {
         }};
 
         SSLContext context = SSLContext.getInstance("TLS");
-        context.init(keyManagers.getKeyManagers(), trustAll, new SecureRandom());
+        context.init(keyManagers.getKeyManagers(), pinning, new SecureRandom());
         return context;
     }
 
@@ -66,30 +118,41 @@ public final class Tls {
     public static SSLSocket connect(SSLContext context, String host, int port, int timeoutMillis)
             throws IOException {
         Socket plain = new Socket();
-        plain.connect(new InetSocketAddress(host, port), timeoutMillis);
-        plain.setSoTimeout(timeoutMillis);
-        SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket(plain, host, port, true);
-        socket.setUseClientMode(true);
-        socket.setSoTimeout(timeoutMillis);
-        String[] suites = acceptableSuites(socket.getSupportedCipherSuites());
-        if (suites.length > 0) {
-            socket.setEnabledCipherSuites(suites);
+        try {
+            plain.connect(new InetSocketAddress(host, port), timeoutMillis);
+            plain.setSoTimeout(timeoutMillis);
+            SSLSocket socket = (SSLSocket) context.getSocketFactory()
+                    .createSocket(plain, host, port, true);
+            socket.setUseClientMode(true);
+            socket.setSoTimeout(timeoutMillis);
+            String[] suites = allowedSuites(socket.getSupportedCipherSuites());
+            if (suites.length > 0) {
+                socket.setEnabledCipherSuites(suites);
+            }
+            String[] protocols = acceptableProtocols(socket.getSupportedProtocols());
+            if (protocols.length > 0) {
+                socket.setEnabledProtocols(protocols);
+            }
+            socket.startHandshake();
+            return socket;
+        } catch (IOException | RuntimeException e) {
+            // A failed connect or handshake used to leave the plain socket open for the life of
+            // the process. The TLS socket owns it only once createSocket has returned.
+            SocketCloser.closeQuietly(plain);
+            throw e;
         }
-        String[] protocols = acceptableProtocols(socket.getSupportedProtocols());
-        if (protocols.length > 0) {
-            socket.setEnabledProtocols(protocols);
-        }
-        socket.startHandshake();
-        return socket;
     }
 
-    private static String[] acceptableSuites(String[] supported) {
+    /** The supported suites that are also on the allowlist, in allowlist order. */
+    private static String[] allowedSuites(String[] supported) {
         List<String> allowed = new ArrayList<String>();
-        for (String suite : supported) {
-            if (suite.contains("_CBC_")) {
-                continue;
+        for (String suite : ALLOWED_SUITES) {
+            for (String available : supported) {
+                if (suite.equals(available)) {
+                    allowed.add(suite);
+                    break;
+                }
             }
-            allowed.add(suite);
         }
         return allowed.toArray(new String[0]);
     }
