@@ -98,9 +98,23 @@ public final class Proto {
 
     /** Reads one varint-length-prefixed message, or null at a clean end of stream. */
     public static byte[] readDelimited(InputStream in) throws IOException {
+        return readDelimited(in, null);
+    }
+
+    /**
+     * Reads one length-delimited frame.
+     *
+     * @param progress when not null, progress[0] is set to true as soon as any byte of this frame
+     *                 has been consumed, so a caller can tell a clean timeout from one that landed
+     *                 in the middle of a message and left the stream out of step.
+     */
+    public static byte[] readDelimited(InputStream in, boolean[] progress) throws IOException {
         int first = in.read();
         if (first < 0) {
             return null;
+        }
+        if (progress != null) {
+            progress[0] = true;
         }
         long length = 0;
         int shift = 0;

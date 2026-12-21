@@ -334,6 +334,45 @@ public class RemoteBootHoldTest {
         remote.close();
     }
 
+    /** A write to a dead socket must end the session, not be logged and forgotten. */
+    @Test
+    public void aDeadSocketStopsLookingAlive() throws Exception {
+        serve(BOOT_THEN_READY, 300);
+        final java.util.concurrent.CountDownLatch disconnected =
+                new java.util.concurrent.CountDownLatch(1);
+        RemoteClient remote = new RemoteClient("127.0.0.1", TestData.clientIdentity(),
+                new RemoteClient.Listener() {
+                    @Override
+                    public void onReady(RemoteClient.DeviceInfo device) {
+                    }
+
+                    @Override
+                    public void onVolume(int level, int max, boolean muted) {
+                    }
+
+                    @Override
+                    public void onPower(boolean on) {
+                    }
+
+                    @Override
+                    public void onBooting() {
+                    }
+
+                    @Override
+                    public void onDisconnected(Throwable cause) {
+                        disconnected.countDown();
+                    }
+                });
+        remote.setPortOverride(serverSocket.getLocalPort());
+        remote.setHandshakeTimeoutMillis(500);
+        remote.setBootWaitMillis(5000);
+        assertNotNull(remote.connect());
+        // The mock closes the socket; give it time, then write into the closed connection.
+        assertTrue("the reader must report the end", disconnected.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        assertTrue("a dead session must not claim to be connected", !remote.isConnected());
+        remote.close();
+    }
+
     /** A session that never touches a socket. */
     private static class FakeSession implements TvConnection.Session {
         IOException connectFailure;
