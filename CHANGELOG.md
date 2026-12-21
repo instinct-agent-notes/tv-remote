@@ -4,6 +4,30 @@ This repository starts at 1.2.0. Earlier builds (1.0.0 to 1.1.12) were shipped a
 the project was developed without version control, so they have no tags, commits or diffs here. Their
 notes are reconstructed from the build reports sent with each one, in [HISTORY.md](HISTORY.md).
 
+## 1.2.11 - versionCode 35
+
+Five changes: the microphone is gone, and four connection fixes.
+
+- **The microphone is removed.** The mic button in the text sheet, the mic key in the bottom grid,
+  the voice switch and voice-language row in settings, the speech request and its result handling,
+  the stored preference behind them and the mic icon are all gone. Voice input was the thing that
+  made the app re-enter its own result handling and crash (issue #1); it is removed rather than
+  patched.
+- **The TV's certificate is pinned (issue #5).** The remote port no longer trusts any certificate.
+  The phone stores the TV's SHA-256 fingerprint and compares it on every connection. A TV paired
+  before this build has no stored fingerprint, so the first certificate it presents is accepted once
+  and remembered: the existing pairing keeps working, and only a mismatch after that is refused,
+  with a plain sentence and the offer to pair again. The cipher list is now an allowlist, and the
+  plain socket is closed when TLS setup fails.
+- **The power key is never sent to a TV that is already on (issue #2).** The app acts only on the TV
+  itself reporting `started=false`, never on a connecting or unknown state. A press with no ready
+  session still sends the wake packet and the key, exactly as 1.2.10 does.
+- **A replaced session can no longer disconnect the live one (issue #3).** Callbacks carry the
+  session that produced them, and a late callback from an old session is ignored.
+- **The read loop is a loop again (issue #4).** No recursion per message, one disconnect report per
+  session, a timeout in the middle of a message is reported as such instead of being misread, and a
+  write to a dead socket now ends the session instead of leaving it looking connected.
+
 ## 1.2.10 - versionCode 34
 
 One change: a press always wakes the TV, even while the app's own connect is running.

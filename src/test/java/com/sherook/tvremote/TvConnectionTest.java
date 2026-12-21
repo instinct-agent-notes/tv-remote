@@ -126,6 +126,8 @@ public class TvConnectionTest {
         awaitState(connection, TvConnection.State.READY);
         connection.markReady(session);
         assertTrue("once the set is up, that evidence is gone", !connection.evidenceTvIsOff());
+    }
+
     /** A replaced session's late goodbye must not touch the session that replaced it. */
     @Test
     public void aStaleSessionCannotTearDownTheLiveOne() throws Exception {
