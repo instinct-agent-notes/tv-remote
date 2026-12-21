@@ -21,7 +21,6 @@ public final class SettingsSnapshot {
     public final boolean volumePill;
     public final boolean typeOnTv;
     public final boolean keyboardAuto;
-    public final boolean voiceAuto;
     public final boolean wakeOnLan;
     public final boolean wakeOnLaunch;
 
@@ -39,12 +38,12 @@ public final class SettingsSnapshot {
     public SettingsSnapshot(String themeId, int accent, String font, int columns, String buttonSize,
             boolean mediaRow, boolean pageDots, boolean channelPill, boolean volumePill) {
         this(themeId, accent, font, columns, buttonSize, mediaRow, pageDots, channelPill, volumePill,
-                true, true, false, true, false);
+                true, true, false, false);
     }
 
     public SettingsSnapshot(String themeId, int accent, String font, int columns, String buttonSize,
             boolean mediaRow, boolean pageDots, boolean channelPill, boolean volumePill,
-            boolean typeOnTv, boolean keyboardAuto, boolean voiceAuto, boolean wakeOnLan,
+            boolean typeOnTv, boolean keyboardAuto, boolean wakeOnLan,
             boolean wakeOnLaunch) {
         this.themeId = themeId == null || themeId.length() == 0 ? "dark" : themeId;
         this.accent = accent | 0xFF000000;
@@ -58,7 +57,6 @@ public final class SettingsSnapshot {
         this.volumePill = volumePill;
         this.typeOnTv = typeOnTv;
         this.keyboardAuto = keyboardAuto;
-        this.voiceAuto = voiceAuto;
         this.wakeOnLan = wakeOnLan;
         this.wakeOnLaunch = wakeOnLaunch;
     }
@@ -80,7 +78,6 @@ public final class SettingsSnapshot {
         map.put("show_volume_pill", String.valueOf(volumePill));
         map.put("type_on_tv", String.valueOf(typeOnTv));
         map.put("keyboard_auto", String.valueOf(keyboardAuto));
-        map.put("voice_auto", String.valueOf(voiceAuto));
         map.put("wake_on_lan", String.valueOf(wakeOnLan));
         map.put("wake_on_launch", String.valueOf(wakeOnLaunch));
         return map;
@@ -126,7 +123,6 @@ public final class SettingsSnapshot {
                 bool(map.get("show_volume_pill"), true),
                 bool(map.get("type_on_tv"), true),
                 bool(map.get("keyboard_auto"), true),
-                bool(map.get("voice_auto"), false),
                 bool(map.get("wake_on_lan"), true),
                 bool(map.get("wake_on_launch"), false));
     }
@@ -156,31 +152,27 @@ public final class SettingsSnapshot {
     public SettingsSnapshot withVisibility(boolean mediaRow, boolean pageDots,
             boolean channelPill, boolean volumePill) {
         return new SettingsSnapshot(themeId, accent, font, columns, buttonSize, mediaRow, pageDots,
-                channelPill, volumePill, typeOnTv, keyboardAuto, voiceAuto, wakeOnLan, wakeOnLaunch);
+                channelPill, volumePill, typeOnTv, keyboardAuto, wakeOnLan, wakeOnLaunch);
     }
 
     public SettingsSnapshot withTypeOnTv(boolean value) {
         return new SettingsSnapshot(themeId, accent, font, columns, buttonSize, mediaRow, pageDots,
-                channelPill, volumePill, value, keyboardAuto, voiceAuto, wakeOnLan, wakeOnLaunch);
+                channelPill, volumePill, value, keyboardAuto, wakeOnLan, wakeOnLaunch);
     }
 
     public SettingsSnapshot withKeyboardAuto(boolean value) {
         return new SettingsSnapshot(themeId, accent, font, columns, buttonSize, mediaRow, pageDots,
-                channelPill, volumePill, typeOnTv, value, voiceAuto, wakeOnLan, wakeOnLaunch);
+                channelPill, volumePill, typeOnTv, value, wakeOnLan, wakeOnLaunch);
     }
 
-    public SettingsSnapshot withVoiceAuto(boolean value) {
-        return new SettingsSnapshot(themeId, accent, font, columns, buttonSize, mediaRow, pageDots,
-                channelPill, volumePill, typeOnTv, keyboardAuto, value, wakeOnLan, wakeOnLaunch);
-    }
 
     public SettingsSnapshot withWakeOnLan(boolean value) {
         return new SettingsSnapshot(themeId, accent, font, columns, buttonSize, mediaRow, pageDots,
-                channelPill, volumePill, typeOnTv, keyboardAuto, voiceAuto, value, wakeOnLaunch);
+                channelPill, volumePill, typeOnTv, keyboardAuto, wakeOnLaunch, value);
     }
 
     public SettingsSnapshot withWakeOnLaunch(boolean value) {
         return new SettingsSnapshot(themeId, accent, font, columns, buttonSize, mediaRow, pageDots,
-                channelPill, volumePill, typeOnTv, keyboardAuto, voiceAuto, wakeOnLan, value);
+                channelPill, volumePill, typeOnTv, keyboardAuto, wakeOnLan, value);
     }
 }
