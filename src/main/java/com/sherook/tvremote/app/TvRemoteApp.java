@@ -41,7 +41,16 @@ public class TvRemoteApp extends Application {
         connection = new TvConnection(new TvConnection.Factory() {
             @Override
             public TvConnection.Session open(String host) {
-                return new RemoteClientSession(host, identity, connection);
+                final String pinned = new TvStore(TvRemoteApp.this).fingerprintFor(host);
+                final String address = host;
+                return new RemoteClientSession(host, identity, connection, pinned,
+                        new com.sherook.tvremote.net.Tls.FingerprintRecorder() {
+                            @Override
+                            public void remember(String fingerprint) {
+                                new TvStore(TvRemoteApp.this).rememberFingerprint(address,
+                                        fingerprint);
+                            }
+                        });
             }
         }, new TvConnection.Dispatcher() {
             @Override
