@@ -723,7 +723,7 @@ public class MainActivity extends Activity implements TvConnection.Listener {
     // ---------------------------------------------------------------- text
 
     @Override
-    public void onTextField(boolean focused, String label, String value) {
+    public void onTextField(boolean focused, String label, String value, boolean showRequest) {
         if (isFinishing() || isDestroyed()) {
             return;
         }
@@ -733,8 +733,14 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         if (textSheet != null && textSheet.isShowing()) {
             textSheet.updateState(focused, label, textFieldValue);
         } else if (focused) {
-            // The TV has a field open: offer the keyboard, unless something else has the screen.
-            if (imePolicy.shouldOpen(fieldKey(label), canOpenSheetNow())) {
+            // A show request (field 22) is the set asking for text now; a plain announcement only
+            // counts when the field actually changed. Either way, only while the app has the screen.
+            String key = fieldKey(label);
+            boolean canOpen = canOpenSheetNow();
+            boolean open = showRequest
+                    ? imePolicy.shouldOpenForShowRequest(key, canOpen)
+                    : imePolicy.shouldOpen(key, canOpen);
+            if (open) {
                 openTextSheet();
             }
         }
@@ -1013,6 +1019,8 @@ public class MainActivity extends Activity implements TvConnection.Listener {
     // ---------------------------------------------------------------- actions
 
     private void sendKey(int keyCode) {
+        // He is driving: from here a field the TV reports is a real request for text.
+        imePolicy.onUserKey();
         TvConnection.SendResult result = connection.send(keyCode);
         switch (result) {
             case SENT:

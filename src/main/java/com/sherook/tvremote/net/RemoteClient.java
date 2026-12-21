@@ -86,7 +86,7 @@ public final class RemoteClient implements Closeable {
 
     /** Told when the TV shows or drops its text field. */
     public interface ImeListener {
-        void onTextField(boolean focused, String label, String value);
+        void onTextField(boolean focused, String label, String value, boolean showRequest);
     }
 
     private ImeListener imeListener;
@@ -105,6 +105,8 @@ public final class RemoteClient implements Closeable {
     private int registrationCounter;
     /** The field counter the last edit carried, so the TV's echo can be compared with it. */
     private int lastEditFieldCounter = -1;
+    /** The TV's field text as last reported (field 20 or 22), or as we last sent it. */
+    private String tvFieldValue = "";
     private boolean imeOffered;
 
     private int port = REMOTE_PORT;
@@ -398,9 +400,8 @@ public final class RemoteClient implements Closeable {
         if (text == null || text.length() == 0) {
             return;
         }
-        // Text goes out as a batch edit, the one channel the protocol defines for it. Field 20 is
-        // the TV's own message; a phone-sent field 20 was never seen to be accepted.
-        sendText(text);
+        // A fragment appended to the TV's field, sent as a replacement of the whole field.
+        sendText(tvFieldValue + text);
     }
 
     /** True when the TV has told us it has a field open recently. */
@@ -414,15 +415,24 @@ public final class RemoteClient implements Closeable {
         return textFieldCounter;
     }
 
+    /**
+     * Sends the field's complete new text as a replacement of what the TV has.
+     *
+     * <p>The edit names the range it replaces: start 0, end the length of the TV's field as last
+     * reported, value the whole new text. An edit at the end of the field is an insert, which made
+     * every keystroke append the entire value again.
+     */
     public void sendText(String text) throws IOException {
         String value = text == null ? "" : text;
         int ime = imeCounter;
         int field = textFieldCounter;
+        int end = tvFieldValue.length();
         lastEditFieldCounter = field;
         ProtoLog.add("text edit: ime_counter=" + ime + " field_counter=" + field
-                + " value=" + value.length() + " chars"
+                + " replace 0.." + end + " with " + value.length() + " chars"
                 + (hasFieldCounter ? "" : " (the TV has not told us a field counter yet)"));
-        send(RemoteMessages.imeBatchEdit(ime, field, value, value.length(), value.length()));
+        send(RemoteMessages.imeBatchEdit(ime, field, value, 0, end));
+        tvFieldValue = value;
     }
 
     /** Registers the phone as an available keyboard. Harmless if the TV ignores it. */
@@ -503,6 +513,9 @@ public final class RemoteClient implements Closeable {
                 break;
             case RemoteMessages.F_IME_SHOW_REQUEST: {
                 textFieldCounter = message.textFieldCounter;
+                if (message.textFieldValue != null) {
+                    tvFieldValue = message.textFieldValue;
+                }
                 textFieldSeenAt = System.currentTimeMillis();
                 boolean focused = message.textFieldLabel != null
                         || (message.textFieldValue != null && message.textFieldValue.length() > 0)
@@ -512,7 +525,7 @@ public final class RemoteClient implements Closeable {
                         + " value=" + message.textFieldValue);
                 if (imeListener != null) {
                     imeListener.onTextField(focused, message.textFieldLabel,
-                            message.textFieldValue);
+                            message.textFieldValue, true);
                 }
                 break;
             }
@@ -537,6 +550,9 @@ public final class RemoteClient implements Closeable {
                     textFieldCounter = message.textFieldCounter;
                     hasFieldCounter = true;
                 }
+                if (message.textFieldValue != null) {
+                    tvFieldValue = message.textFieldValue;
+                }
                 ProtoLog.add("TV IME state: ime_counter=" + message.imeCounter
                         + " field_counter=" + message.textFieldCounter
                         + " value=" + (message.textFieldValue == null ? 0
@@ -545,7 +561,7 @@ public final class RemoteClient implements Closeable {
                 if (imeListener != null && !fieldAnnounced) {
                     fieldAnnounced = true;
                     imeListener.onTextField(true, message.textFieldLabel,
-                            message.textFieldValue);
+                            message.textFieldValue, false);
                 }
                 break;
             }
@@ -570,7 +586,7 @@ public final class RemoteClient implements Closeable {
                 textFieldSeenAt = System.currentTimeMillis();
                 if (imeListener != null && !fieldAnnounced) {
                     fieldAnnounced = true;
-                    imeListener.onTextField(true, null, null);
+                    imeListener.onTextField(true, null, null, false);
                 }
                 break;
             }

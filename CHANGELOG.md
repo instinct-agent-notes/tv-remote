@@ -4,6 +4,25 @@ This repository starts at 1.2.0. Earlier builds (1.0.0 to 1.1.12) were shipped a
 the project was developed without version control, so they have no tags, commits or diffs here. Their
 notes are reconstructed from the build reports sent with each one, in [HISTORY.md](HISTORY.md).
 
+## 1.2.15 - versionCode 39
+
+Three changes to typing: the edit replaces the field instead of appending to it, the sheet opens when
+the TV asks for text, and the TV's own text shows up in the box.
+
+- **A text edit is a replacement, not an insert.** The edit now names the range it replaces: start 0,
+  end the length the TV last reported, value the whole new text. Sending the value at the end of the
+  field made the set append the entire value on every keystroke, which is how a field ended up
+  reading "ii100101100 daysii100101100 days". An empty box sends a replacement with an empty value,
+  which clears the field.
+- **The sheet opens when the TV asks for text.** Field 22 with a focused field is the set asking for
+  input, and it now opens the sheet, after a key press in that session and while the app is in
+  front. A field announcement that arrives before any key press is still only a snapshot, so
+  reconnecting and resuming still open nothing, and a field he closed stays closed.
+- **The TV's own text is in the box.** When the sheet opens it is filled from the TV's current value
+  (field 22, or field 20 if 22 has not arrived), and it keeps following the TV while he has not typed
+  anything. Once he types, his text wins until the TV reports a change he did not cause. Nothing
+  adopted from the TV is ever sent back.
+
 ## 1.2.14 - versionCode 38
 
 One change: the typing sheet no longer opens itself when it has nothing to open for.

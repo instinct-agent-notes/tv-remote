@@ -22,6 +22,8 @@ public final class ImeSheetPolicy {
     private String suppressedField;
     private boolean openedForField;
     private String openedField;
+    /** True once a key has been pressed in this session: the person is driving, not the TV. */
+    private boolean armed;
 
     /**
      * A new session, or the app coming back to the front.
@@ -30,11 +32,17 @@ public final class ImeSheetPolicy {
      */
     public void onSessionReady() {
         primed = false;
+        armed = false;
         knownField = null;
         fieldGone = false;
         suppressedField = null;
         openedForField = false;
         openedField = null;
+    }
+
+    /** A key press in this session: from here on a field the TV reports is a real request. */
+    public void onUserKey() {
+        armed = true;
     }
 
     /**
@@ -54,6 +62,12 @@ public final class ImeSheetPolicy {
             fieldGone = false;
             return false;
         }
+        if (!armed) {
+            // Before he presses anything, announcements are the set describing itself.
+            knownField = fieldKey;
+            fieldGone = false;
+            return false;
+        }
         boolean changed = fieldGone || !fieldKey.equals(knownField);
         knownField = fieldKey;
         fieldGone = false;
@@ -68,6 +82,30 @@ public final class ImeSheetPolicy {
         }
         openedForField = true;
         openedField = fieldKey;
+        return true;
+    }
+
+    /**
+     * Whether to open the sheet because the TV asked to show a text field (field 22).
+     *
+     * <p>This is the set saying "a field wants text now", so it opens regardless of whether the
+     * field looks like the one already known. It still waits for a key press in this session: a
+     * show request that arrives with the session snapshot is the set describing itself.
+     */
+    public boolean shouldOpenForShowRequest(String fieldKey, boolean canOpenNow) {
+        if (fieldKey == null || !canOpenNow || !armed) {
+            return false;
+        }
+        if (openedForField && fieldKey.equals(openedField)) {
+            return false;
+        }
+        if (fieldKey.equals(suppressedField)) {
+            return false;
+        }
+        openedForField = true;
+        openedField = fieldKey;
+        knownField = fieldKey;
+        fieldGone = false;
         return true;
     }
 
