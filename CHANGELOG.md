@@ -4,6 +4,19 @@ This repository starts at 1.2.0. Earlier builds (1.0.0 to 1.1.12) were shipped a
 the project was developed without version control, so they have no tags, commits or diffs here. Their
 notes are reconstructed from the build reports sent with each one, in [HISTORY.md](HISTORY.md).
 
+## 1.2.14 - versionCode 38
+
+One change: the typing sheet no longer opens itself when it has nothing to open for.
+
+- **The first field announcement of a session is a snapshot, not a request.** When a session comes up
+  the TV re-announces whatever field it already has. 1.2.13 treated that as a fresh focus and opened
+  the sheet on its own when the app was reopened. It is now recorded as the known field and nothing
+  opens.
+- **Only a real change opens it**: a different field, a field after the TV reported the previous one
+  gone, and only while the app is in front. Resuming the app and reconnecting never open it, and a
+  field he closed stays closed.
+- The sheet still shows the TV's text whenever it is open, snapshot or not.
+
 ## 1.2.13 - versionCode 37
 
 Two changes: the typing sheet opens by itself when the TV has a text field, and it shows the text

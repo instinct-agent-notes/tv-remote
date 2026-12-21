@@ -1053,6 +1053,10 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         if (connectedDot != null) {
             connectedDot.setBackground(Ui.circle(StatusColor.forState(state)));
         }
+        if (state == TvConnection.State.READY) {
+            // A new session re-announces the field the TV already has: a snapshot, not a request.
+            imePolicy.onSessionReady();
+        }
         if (state == TvConnection.State.READY && wakeGuard.isActive()) {
             // The TV came up: the attempt is over and the button works again.
             wakeGuard.end();
@@ -1324,6 +1328,9 @@ public class MainActivity extends Activity implements TvConnection.Listener {
     @Override
     protected void onResume() {
         super.onResume();
+        // Coming back to the app is not a request for text: the TV's next announcement is a
+        // snapshot of whatever field it already has, and must not open the sheet.
+        imePolicy.onSessionReady();
         try {
             connection.resume();
         } catch (Throwable ignored) {
