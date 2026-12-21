@@ -110,6 +110,24 @@ public class TvConnectionTest {
         assertEquals("state never reached " + expected, expected, connection.state());
     }
 
+    /** Only the TV saying started=false is evidence the set is off. */
+    @Test
+    public void onlyAStartedFalseReportCountsAsEvidenceTheSetIsOff() throws Exception {
+        FakeSession session = new FakeSession(true);
+        TvConnection connection = connectionWith(session);
+        connection.setRetryBackoffMillis(5, 5);
+        assertTrue("a fresh connection knows nothing", !connection.evidenceTvIsOff());
+        connection.requestConnect("127.0.0.1");
+        awaitState(connection, TvConnection.State.CONNECTING);
+        assertTrue("being mid-attempt is not evidence of anything", !connection.evidenceTvIsOff());
+        connection.noteBooting();
+        assertTrue("the TV said started=false: now the app knows", connection.evidenceTvIsOff());
+        session.release.countDown();
+        awaitState(connection, TvConnection.State.READY);
+        connection.markReady();
+        assertTrue("once the set is up, that evidence is gone", !connection.evidenceTvIsOff());
+    }
+
     @Test
     public void aReadySessionIsNeverReplacedByARequestConnect() throws Exception {
         final List<FakeSession> opened = new ArrayList<FakeSession>();

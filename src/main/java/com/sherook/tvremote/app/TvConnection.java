@@ -73,6 +73,8 @@ public final class TvConnection {
     private final Dispatcher dispatcher;
     private volatile Session session;
     private volatile State state = State.NONE;
+    /** Set only when the TV reported started=false: positive evidence the set is not running. */
+    private volatile boolean tvReportedBooting;
     private volatile String detail = "Not connected";
     private volatile Listener listener;
     private volatile boolean closed;
@@ -310,7 +312,19 @@ public final class TvConnection {
         if (state == State.READY) {
             return;
         }
+        tvReportedBooting = true;
         setState(State.CONNECTING, "The TV is starting up...");
+    }
+
+    /**
+     * True only when the TV itself said it is not started.
+     *
+     * <p>This is the only evidence the app has that the set is off. A CONNECTING state, a failed
+     * attempt or a silent socket is not evidence: a TV that is on but slow to answer looks exactly
+     * the same, and sending it a POWER key would switch it off.
+     */
+    public boolean evidenceTvIsOff() {
+        return tvReportedBooting;
     }
 
     /** Picks the connection back up, if the app had one. */
@@ -433,6 +447,8 @@ public final class TvConnection {
     /** Called by the session adapter when the TV finishes the handshake. */
     public void markReady() {
         if (!closed) {
+            // The set is up: whatever it said while booting no longer describes it.
+            tvReportedBooting = false;
             setState(State.READY, "Connected");
         }
     }
