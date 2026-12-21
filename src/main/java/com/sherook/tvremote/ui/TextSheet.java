@@ -62,6 +62,8 @@ final class TextSheet {
     private boolean adopting;
     /** The text the TV reported, so a repeated report changes nothing. */
     private String tvText = "";
+    /** True once he has typed in this sheet: from then on his text wins over the TV's reports. */
+    private boolean typedSinceOpen;
 
     TextSheet(Activity activity, Host host, boolean fieldReady, String label, String value) {
         this.activity = activity;
@@ -216,12 +218,20 @@ final class TextSheet {
     void adoptTvText(String value) {
         String incoming = value == null ? "" : value;
         tvText = incoming;
-        if (incoming.equals(field.getText().toString())) {
+        String current = field.getText().toString();
+        if (incoming.equals(current)) {
             lastSent = incoming;
             return;
         }
-        if (field.hasFocus()) {
-            return;
+        if (typedSinceOpen) {
+            if (incoming.equals(lastSent)) {
+                // The TV echoing what we just sent: nothing to do.
+                return;
+            }
+            if (!current.equals(lastSent)) {
+                // He has typed past what we sent; his text wins until the TV changes it under him.
+                return;
+            }
         }
         adopting = true;
         field.setText(incoming);
@@ -270,16 +280,20 @@ final class TextSheet {
         }
         // A field that came back gets whatever was typed while it was gone.
         if (ready && !wasReady) {
-            schedule();
+            String text = field.getText().toString();
+            if (!text.equals(lastSent)) {
+                lastSent = text;
+                host.sendText(text);
+            }
         }
     }
 
     /**
-     * Sends what was just typed, immediately.
+     * Sends what is in the box, as a replacement of the whole TV field.
      *
-     * <p>Adding characters goes out as field 20 injections, one keystroke at a time, so text appears
-     * on the TV while he types. Deleting or editing in the middle cannot be expressed as an injected
-     * key, so that resyncs the whole field instead.
+     * <p>The protocol's edit replaces the range it names, so the honest message is "the field now
+     * reads this": start 0, end the length the TV last reported, value the box's text. Sending a
+     * fragment at the end of the field made the TV append the whole value on every keystroke.
      */
     private void onTyped(String text) {
         if (!fieldReady) {
@@ -287,60 +301,13 @@ final class TextSheet {
             lastSent = "";
             return;
         }
-        if (text.length() > lastSent.length() && text.startsWith(lastSent)) {
-            String added = text.substring(lastSent.length());
-            lastSent = text;
-            String send = queue.enqueue(added);
-            if (send != null) {
-                sendNow(send);
-            }
+        if (text.equals(lastSent)) {
             return;
         }
+        typedSinceOpen = true;
         lastSent = text;
         queue.reset();
         host.sendText(text);
-    }
-
-    /** Sends one typed piece now; anything that piled up behind it goes next. */
-    private void sendNow(String text) {
-        final String value = text;
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                boolean ok = host.typeText(value);
-                String next = queue.sent();
-                while (next != null) {
-                    if (!host.typeText(next)) {
-                        break;
-                    }
-                    next = queue.sent();
-                }
-                if (!ok) {
-                    CrashLog.log("typing did not reach the TV");
-                }
-            }
-        }, "tv-type").start();
-    }
-
-    private void schedule() {
-        cancelPending();
-        if (!fieldReady) {
-            return;
-        }
-        pending = new Runnable() {
-            @Override
-            public void run() {
-                pending = null;
-                String text = field.getText().toString();
-                if (text.equals(lastSent)) {
-                    return;
-                }
-                if (host.sendText(text)) {
-                    lastSent = text;
-                }
-            }
-        };
-        handler.postDelayed(pending, DEBOUNCE_MS);
     }
 
     /**
@@ -352,11 +319,7 @@ final class TextSheet {
             status.setText("Open a text field on the TV first, then type here");
             return;
         }
-        String owed = queue.flush();
-        if (owed != null) {
-            host.typeText(owed);
-            queue.sent();
-        }
+        queue.reset();
         String text = field.getText().toString();
         if (!text.equals(lastSent)) {
             host.sendText(text);

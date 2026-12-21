@@ -66,7 +66,7 @@ public final class TvConnection {
         void onVolume(int level, int max, boolean muted);
 
         /** The TV showed or dropped its text field. */
-        void onTextField(boolean focused, String label, String value);
+        void onTextField(boolean focused, String label, String value, boolean showRequest);
     }
 
     private final Factory factory;
@@ -519,13 +519,14 @@ public final class TvConnection {
     }
 
     /** Called by the session adapter when the TV shows or drops a text field. */
-    public void onTextField(final boolean focused, final String label, final String value) {
+    public void onTextField(final boolean focused, final String label, final String value,
+            final boolean showRequest) {
         final Listener current = listener;
         if (current != null) {
             dispatcher.post(new Runnable() {
                 @Override
                 public void run() {
-                    current.onTextField(focused, label, value);
+                    current.onTextField(focused, label, value, showRequest);
                 }
             });
         }

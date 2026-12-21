@@ -67,6 +67,12 @@ public class RemoteBootHoldTest {
             new java.util.concurrent.atomic.AtomicInteger(-1);
     private final java.util.concurrent.atomic.AtomicInteger echoedFieldCounter =
             new java.util.concurrent.atomic.AtomicInteger(-1);
+    private final java.util.concurrent.atomic.AtomicInteger editStart =
+            new java.util.concurrent.atomic.AtomicInteger(-1);
+    private final java.util.concurrent.atomic.AtomicInteger editEnd =
+            new java.util.concurrent.atomic.AtomicInteger(-1);
+    private final java.util.concurrent.atomic.AtomicReference<String> editValue =
+            new java.util.concurrent.atomic.AtomicReference<String>("");
 
     @Before
     public void startServer() throws Exception {
@@ -228,6 +234,7 @@ public class RemoteBootHoldTest {
                         if (message.field == RemoteMessages.F_IME_BATCH_EDIT) {
                             echoedImeCounter.set(message.batchImeCounter);
                             echoedFieldCounter.set(message.batchFieldCounter);
+                            readEdit(frame);
                             break;
                         }
                     }
@@ -238,6 +245,41 @@ public class RemoteBootHoldTest {
             }
         }, "mock-tv-ime");
         serverThread.start();
+    }
+
+    /** Reads start, end and value out of a RemoteImeBatchEdit the phone sent. */
+    private void readEdit(byte[] frame) throws java.io.IOException {
+        com.sherook.tvremote.proto.Cursor outer = new com.sherook.tvremote.proto.Cursor(frame);
+        outer.nextField();
+        com.sherook.tvremote.proto.Cursor batch = outer.readMessage();
+        while (batch.hasMore()) {
+            int f = batch.nextField();
+            if (f != 3) {
+                batch.skip();
+                continue;
+            }
+            com.sherook.tvremote.proto.Cursor edit = batch.readMessage();
+            while (edit.hasMore()) {
+                int g = edit.nextField();
+                if (g != 2) {
+                    edit.skip();
+                    continue;
+                }
+                com.sherook.tvremote.proto.Cursor object = edit.readMessage();
+                while (object.hasMore()) {
+                    int h = object.nextField();
+                    if (h == 1) {
+                        editStart.set(object.readInt());
+                    } else if (h == 2) {
+                        editEnd.set(object.readInt());
+                    } else if (h == 3) {
+                        editValue.set(object.readString());
+                    } else {
+                        object.skip();
+                    }
+                }
+            }
+        }
     }
 
     private static byte[] startFrame(final boolean started) {
@@ -481,6 +523,27 @@ public class RemoteBootHoldTest {
         // The mock closes the socket; give it time, then write into the closed connection.
         assertTrue("the reader must report the end", disconnected.await(5, java.util.concurrent.TimeUnit.SECONDS));
         assertTrue("a dead session must not claim to be connected", !remote.isConnected());
+        remote.close();
+    }
+
+    /**
+     * One more character must replace the whole field, not insert at its end.
+     *
+     * <p>The TV reports "abc"; typing "d" must send a replacement of 0..3 carrying "abcd". Sending
+     * start = end = length made the set append the whole value on every keystroke.
+     */
+    @Test
+    public void aTypedCharacterReplacesTheWholeField() throws Exception {
+        serveImeCounters();
+        RemoteClient remote = client();
+        assertNotNull(remote.connect());
+        assertTrue("the session must come up", ready.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        Thread.sleep(300);
+        remote.typeCharacter("d");
+        serverThread.join(6000);
+        assertEquals("the replacement must start at 0", 0, editStart.get());
+        assertEquals("and end at the length the TV reported", 3, editEnd.get());
+        assertEquals("and carry the whole new text", "abcd", editValue.get());
         remote.close();
     }
 
