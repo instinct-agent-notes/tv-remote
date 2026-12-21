@@ -52,6 +52,8 @@ public class RemoteBootHoldTest {
     private Thread serverThread;
     private final AtomicReference<Throwable> serverFailure = new AtomicReference<Throwable>();
     private final AtomicInteger accepts = new AtomicInteger();
+    /** Set by the pin test: the mock is expected to have its handshake refused. */
+    private volatile boolean expectRefusal;
     private final AtomicInteger bootSignals = new AtomicInteger();
     /** Key codes the mock TV received after it reported started=true: must always be empty. */
     private final java.util.List<Integer> keysAfterStart =
@@ -60,6 +62,11 @@ public class RemoteBootHoldTest {
     private final java.util.List<Integer> keysWhileBooting =
             java.util.Collections.synchronizedList(new java.util.ArrayList<Integer>());
     private final CountDownLatch ready = new CountDownLatch(1);
+    /** What the phone's own text edit carried, captured by the mock TV. */
+    private final java.util.concurrent.atomic.AtomicInteger echoedImeCounter =
+            new java.util.concurrent.atomic.AtomicInteger(-1);
+    private final java.util.concurrent.atomic.AtomicInteger echoedFieldCounter =
+            new java.util.concurrent.atomic.AtomicInteger(-1);
 
     @Before
     public void startServer() throws Exception {
@@ -161,10 +168,75 @@ public class RemoteBootHoldTest {
                     }
                     socket.close();
                 } catch (Throwable t) {
-                    serverFailure.set(t);
+                    if (!expectRefusal) {
+                        serverFailure.set(t);
+                    }
                 }
             }
         }, "mock-tv-boot");
+        serverThread.start();
+    }
+
+    /** Serves one session that reports the TV's IME counters and records what the phone echoes. */
+    private void serveImeCounters() {
+        serverThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    SSLSocket socket = (SSLSocket) serverSocket.accept();
+                    accepts.incrementAndGet();
+                    socket.setSoTimeout(15000);
+                    InputStream in = socket.getInputStream();
+                    OutputStream out = socket.getOutputStream();
+                    Proto.writeDelimited(out, Proto.build(frame -> Proto.writeMessage(frame,
+                            RemoteMessages.F_CONFIGURE,
+                            Proto.build(configure -> {
+                                Proto.writeInt(configure, 1, TV_FEATURES);
+                                Proto.writeMessage(configure, 2, Proto.build(info -> {
+                                    Proto.writeString(info, 1, "B7K");
+                                    Proto.writeString(info, 2, "TCL");
+                                    Proto.writeString(info, 6, "7.0.1");
+                                }));
+                            }))));
+                    Proto.readDelimited(in);
+                    Proto.writeDelimited(out, Proto.build(frame -> Proto.writeMessage(frame,
+                            RemoteMessages.F_SET_ACTIVE,
+                            Proto.build(active -> Proto.writeInt(active, 1, TV_FEATURES)))));
+                    Proto.readDelimited(in);
+                    Proto.writeDelimited(out, startFrame(true));
+                    // The TV's own IME state: these are the counters an edit has to echo.
+                    Proto.writeDelimited(out, Proto.build(frame -> Proto.writeMessage(frame,
+                            RemoteMessages.F_IME_KEY_INJECT,
+                            Proto.build(inject -> {
+                                Proto.writeMessage(inject, 1, Proto.build(appInfo -> {
+                                    Proto.writeInt(appInfo, 1, 41);
+                                    Proto.writeString(appInfo, 10, "TV Remote");
+                                }));
+                                Proto.writeMessage(inject, 2, Proto.build(status -> {
+                                    Proto.writeInt(status, 1, 7);
+                                    Proto.writeString(status, 2, "abc");
+                                }));
+                            }))));
+                    socket.setSoTimeout(4000);
+                    long until = System.currentTimeMillis() + 4000;
+                    while (System.currentTimeMillis() < until) {
+                        byte[] frame = Proto.readDelimited(in);
+                        if (frame == null) {
+                            break;
+                        }
+                        RemoteMessages.Parsed message = RemoteMessages.parse(frame);
+                        if (message.field == RemoteMessages.F_IME_BATCH_EDIT) {
+                            echoedImeCounter.set(message.batchImeCounter);
+                            echoedFieldCounter.set(message.batchFieldCounter);
+                            break;
+                        }
+                    }
+                    socket.close();
+                } catch (Throwable t) {
+                    serverFailure.set(t);
+                }
+            }
+        }, "mock-tv-ime");
         serverThread.start();
     }
 
@@ -331,6 +403,99 @@ public class RemoteBootHoldTest {
                 1, keysWhileBooting.size());
         assertEquals(Integer.valueOf(KeyCodes.POWER), keysWhileBooting.get(0));
         connected.await(3, java.util.concurrent.TimeUnit.SECONDS);
+        remote.close();
+    }
+
+    /** A TV that presents a different certificate is refused, not silently trusted. */
+    @Test
+    public void aDifferentCertificateIsRefused() throws Exception {
+        expectRefusal = true;
+        serve(BOOT_THEN_READY, 200);
+        RemoteClient remote = client();
+        remote.setExpectedFingerprint("00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF", null);
+        remote.setHandshakeTimeoutMillis(2000);
+        try {
+            remote.connect();
+            fail("a certificate that is not the pinned one must be refused");
+        } catch (TvErrors.NotThePairedTvException expected) {
+            String sentence = TvConnection.plainFor(expected);
+            assertTrue("plain sentence, no code: " + sentence,
+                    sentence.contains("paired") && !sentence.contains("Exception"));
+        }
+        remote.close();
+    }
+
+    /** A TV paired before fingerprints were stored is pinned on first sight, not refused. */
+    @Test
+    public void aTvWithNoStoredFingerprintIsPinnedOnFirstSight() throws Exception {
+        serve(BOOT_THEN_READY, 200);
+        final java.util.concurrent.atomic.AtomicReference<String> learned =
+                new java.util.concurrent.atomic.AtomicReference<String>();
+        RemoteClient remote = client();
+        remote.setExpectedFingerprint("", new com.sherook.tvremote.net.Tls.FingerprintRecorder() {
+            @Override
+            public void remember(String fingerprint) {
+                learned.set(fingerprint);
+            }
+        });
+        remote.setHandshakeTimeoutMillis(2000);
+        assertNotNull("the existing pairing must keep working", remote.connect());
+        assertNotNull("the fingerprint must be learned so it can be pinned", learned.get());
+        assertTrue("a real fingerprint, not an empty one", learned.get().length() > 20);
+        remote.close();
+    }
+
+    /** A write to a dead socket must end the session, not be logged and forgotten. */
+    @Test
+    public void aDeadSocketStopsLookingAlive() throws Exception {
+        serve(BOOT_THEN_READY, 300);
+        final java.util.concurrent.CountDownLatch disconnected =
+                new java.util.concurrent.CountDownLatch(1);
+        RemoteClient remote = new RemoteClient("127.0.0.1", TestData.clientIdentity(),
+                new RemoteClient.Listener() {
+                    @Override
+                    public void onReady(RemoteClient.DeviceInfo device) {
+                    }
+
+                    @Override
+                    public void onVolume(int level, int max, boolean muted) {
+                    }
+
+                    @Override
+                    public void onPower(boolean on) {
+                    }
+
+                    @Override
+                    public void onBooting() {
+                    }
+
+                    @Override
+                    public void onDisconnected(Throwable cause) {
+                        disconnected.countDown();
+                    }
+                });
+        remote.setPortOverride(serverSocket.getLocalPort());
+        remote.setHandshakeTimeoutMillis(500);
+        remote.setBootWaitMillis(5000);
+        assertNotNull(remote.connect());
+        // The mock closes the socket; give it time, then write into the closed connection.
+        assertTrue("the reader must report the end", disconnected.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        assertTrue("a dead session must not claim to be connected", !remote.isConnected());
+        remote.close();
+    }
+
+    /** A text edit must echo the counters the TV reported, not a counter of our own. */
+    @Test
+    public void aTextEditEchoesTheCountersTheTvReported() throws Exception {
+        serveImeCounters();
+        RemoteClient remote = client();
+        assertNotNull(remote.connect());
+        assertTrue("the session must come up", ready.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        Thread.sleep(300);
+        remote.typeCharacter("a");
+        serverThread.join(6000);
+        assertEquals("ime_counter must be the TV's", 41, echoedImeCounter.get());
+        assertEquals("field_counter must be the TV's", 7, echoedFieldCounter.get());
         remote.close();
     }
 

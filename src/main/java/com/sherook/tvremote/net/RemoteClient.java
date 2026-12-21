@@ -86,12 +86,25 @@ public final class RemoteClient implements Closeable {
 
     /** Told when the TV shows or drops its text field. */
     public interface ImeListener {
-        void onTextField(boolean focused, String label);
+        void onTextField(boolean focused, String label, String value);
     }
 
     private ImeListener imeListener;
+    /**
+     * The TV's own IME counter, adopted from app_info.counter of the TV's field 20.
+     *
+     * <p>Text edits have to echo this, not a counter of our own: a stale or invented counter makes
+     * the TV drop the edit without an error, which is exactly how "type and nothing appears" looks.
+     */
     private int imeCounter;
+    private boolean hasImeCounter;
+    /** The TV's field counter, from field 20; the field-21 echo is only a fallback. */
     private int textFieldCounter;
+    private boolean hasFieldCounter;
+    /** Our own app_info.counter for the keyboard registration. Never used for text. */
+    private int registrationCounter;
+    /** The field counter the last edit carried, so the TV's echo can be compared with it. */
+    private int lastEditFieldCounter = -1;
     private boolean imeOffered;
 
     private int port = REMOTE_PORT;
@@ -108,6 +121,11 @@ public final class RemoteClient implements Closeable {
     private volatile OutputStream output;
     private Thread reader;
     private volatile boolean closed;
+    /** The fingerprint this phone paired with, or empty for a TV that has none stored yet. */
+    private volatile String expectedFingerprint = "";
+    private volatile Tls.FingerprintRecorder fingerprintRecorder;
+    /** True when the app closed this session itself: its reader must not report a disconnect. */
+    private volatile boolean closedByUs;
     private volatile boolean configured;
     private volatile DeviceInfo deviceInfo;
     private volatile int activeFeatures;
@@ -132,6 +150,12 @@ public final class RemoteClient implements Closeable {
         this.host = host;
         this.identity = identity;
         this.listener = listener;
+    }
+
+    /** Pins this session to one TV. An empty fingerprint learns the first certificate seen. */
+    public void setExpectedFingerprint(String fingerprint, Tls.FingerprintRecorder recorder) {
+        this.expectedFingerprint = fingerprint == null ? "" : fingerprint;
+        this.fingerprintRecorder = recorder;
     }
 
     /** Overrides the remote port, for tests against a local endpoint. */
@@ -204,12 +228,19 @@ public final class RemoteClient implements Closeable {
     public DeviceInfo connect() throws IOException {
         ProtoLog.add("TLS connect " + host + ":" + port);
         try {
-            socket = Tls.connect(Tls.clientContext(identity), host, port, CONNECT_TIMEOUT_MS);
+            socket = Tls.connect(
+                    Tls.clientContext(identity, expectedFingerprint, fingerprintRecorder),
+                    host, port, CONNECT_TIMEOUT_MS);
             ProtoLog.add("TLS ok, protocol " + socket.getSession().getProtocol());
         } catch (ConnectException | NoRouteToHostException | SocketTimeoutException e) {
             throw new TvErrors.NoTvServiceException(
                     "Nothing answered on port " + port + " at " + host, e);
         } catch (SSLException e) {
+            if (hasCause(e, java.security.cert.CertificateException.class)) {
+                // The pin did its job: something answered, and it is not the paired TV.
+                throw new TvErrors.NotThePairedTvException(
+                        "The TV at " + host + " is not the one this phone paired with", e);
+            }
             throw new TvErrors.NotAndroidTvException(
                     "The TV refused the connection. It may need to be paired again.", e);
         } catch (GeneralSecurityException e) {
@@ -261,6 +292,18 @@ public final class RemoteClient implements Closeable {
         }
     }
 
+    private static boolean hasCause(Throwable start, Class<? extends Throwable> type) {
+        Throwable current = start;
+        int guard = 0;
+        while (current != null && guard++ < 10) {
+            if (type.isInstance(current)) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
     private void readLoop() {
         Throwable failure = null;
         final InputStream stream = input;
@@ -269,30 +312,64 @@ public final class RemoteClient implements Closeable {
         }
         try {
             while (!closed) {
-                byte[] frame = Proto.readDelimited(stream);
+                boolean[] partial = new boolean[1];
+                byte[] frame;
+                try {
+                    frame = Proto.readDelimited(stream, partial);
+                } catch (java.net.SocketTimeoutException quiet) {
+                    if (partial[0]) {
+                        // Half a message was consumed. Every later byte would be read as if it were
+                        // the start of a frame, so the session is finished, not idle.
+                        throw new IOException("the TV stopped in the middle of a message", quiet);
+                    }
+                    // The service pings every 5 seconds while a phone is active, but only about
+                    // every two minutes when the TV is idle. Silence is not a broken connection.
+                    ProtoLog.add("no traffic for " + (READ_TIMEOUT_MS / 1000) + "s, still open");
+                    continue;
+                }
                 if (frame == null) {
                     break;
                 }
                 handle(frame);
             }
-        } catch (java.net.SocketTimeoutException quiet) {
-            // The service pings every 5 seconds while a phone is active, but only about every two
-            // minutes when the TV is idle. Silence is not a broken connection.
-            ProtoLog.add("no traffic for " + (READ_TIMEOUT_MS / 1000) + "s, still open");
-            if (!closed) {
-                readLoop();
-                return;
-            }
         } catch (Throwable t) {
             failure = t;
             ProtoLog.add("reader stopped: " + t);
         } finally {
+            boolean wasOpen = !closed;
             closed = true;
             ready = false;
             ProtoLog.add("connection closed");
-            if (listener != null) {
+            // One report per session, and never one for a close the app asked for.
+            if (wasOpen && !closedByUs && listener != null) {
                 listener.onDisconnected(failure);
             }
+        }
+    }
+
+    /**
+     * Ends this session because writing to it failed.
+     *
+     * <p>A failed write used to be logged and forgotten: the socket stayed open, the app said
+     * "Connected" and every later key press vanished. A dead connection has to look dead.
+     */
+    private void failSession(Throwable cause) {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        ready = false;
+        SSLSocket taken;
+        synchronized (this) {
+            taken = socket;
+            socket = null;
+            input = null;
+            output = null;
+        }
+        SocketCloser.closeQuietly(taken);
+        ProtoLog.add("write failed, session ended: " + cause);
+        if (!closedByUs && listener != null) {
+            listener.onDisconnected(cause);
         }
     }
 
@@ -321,9 +398,9 @@ public final class RemoteClient implements Closeable {
         if (text == null || text.length() == 0) {
             return;
         }
-        imeCounter++;
-        send(RemoteMessages.imeKeyInject(imeCounter, text, text.length(), text.length(),
-                "TV Remote"));
+        // Text goes out as a batch edit, the one channel the protocol defines for it. Field 20 is
+        // the TV's own message; a phone-sent field 20 was never seen to be accepted.
+        sendText(text);
     }
 
     /** True when the TV has told us it has a field open recently. */
@@ -339,15 +416,18 @@ public final class RemoteClient implements Closeable {
 
     public void sendText(String text) throws IOException {
         String value = text == null ? "" : text;
-        imeCounter++;
-        send(RemoteMessages.imeBatchEdit(imeCounter, textFieldCounter, value, value.length(),
-                value.length()));
+        int ime = imeCounter;
+        int field = textFieldCounter;
+        lastEditFieldCounter = field;
+        ProtoLog.add("text edit: ime_counter=" + ime + " field_counter=" + field
+                + " value=" + value.length() + " chars"
+                + (hasFieldCounter ? "" : " (the TV has not told us a field counter yet)"));
+        send(RemoteMessages.imeBatchEdit(ime, field, value, value.length(), value.length()));
     }
 
     /** Registers the phone as an available keyboard. Harmless if the TV ignores it. */
     public void sendImeKeyInject() throws IOException {
-        imeCounter++;
-        send(RemoteMessages.imeKeyInject(imeCounter, "", 0, 0, "TV Remote"));
+        send(RemoteMessages.imeKeyInject(++registrationCounter, "", 0, 0, "TV Remote"));
     }
 
     private void handle(byte[] frame) throws IOException {
@@ -388,7 +468,8 @@ public final class RemoteClient implements Closeable {
                     ready = true;
                     if (imeOffered) {
                         // Register the phone as an available keyboard once the session is up.
-                        sendQuietly(RemoteMessages.imeKeyInject(++imeCounter, "", 0, 0, "TV Remote"));
+                        sendQuietly(RemoteMessages.imeKeyInject(++registrationCounter, "", 0, 0,
+                                "TV Remote"));
                     }
                     if (listener != null) {
                         listener.onReady(deviceInfo);
@@ -430,7 +511,8 @@ public final class RemoteClient implements Closeable {
                         + " label=" + message.textFieldLabel
                         + " value=" + message.textFieldValue);
                 if (imeListener != null) {
-                    imeListener.onTextField(focused, message.textFieldLabel);
+                    imeListener.onTextField(focused, message.textFieldLabel,
+                            message.textFieldValue);
                 }
                 break;
             }
@@ -443,20 +525,58 @@ public final class RemoteClient implements Closeable {
                     listener.onVolume(message.volumeLevel, message.volumeMax, message.volumeMuted);
                 }
                 break;
-            case RemoteMessages.F_IME_KEY_INJECT:
-            case RemoteMessages.F_IME_BATCH_EDIT:
-                // Field 20 is the IME channel talking back: the set acknowledges the injected key
-                // (43 bytes in his log) or reports the state of its field. Treat it as proof that
-                // the TV has a live text field, which is what the UI needs to stop saying "open a
-                // text field first", and stop logging it as unhandled on every connection.
+            case RemoteMessages.F_IME_KEY_INJECT: {
+                // The TV's live IME state. app_info.counter and text_field_status.counter_field
+                // are the values text edits must echo; the same numbers in a field-21 echo are a
+                // stale placeholder, so they are only a fallback.
+                if (message.hasImeCounter && message.imeCounter > 0) {
+                    imeCounter = message.imeCounter;
+                    hasImeCounter = true;
+                }
+                if (message.hasFieldCounter && message.textFieldCounter > 0) {
+                    textFieldCounter = message.textFieldCounter;
+                    hasFieldCounter = true;
+                }
+                ProtoLog.add("TV IME state: ime_counter=" + message.imeCounter
+                        + " field_counter=" + message.textFieldCounter
+                        + " value=" + (message.textFieldValue == null ? 0
+                                : message.textFieldValue.length()) + " chars");
                 textFieldSeenAt = System.currentTimeMillis();
                 if (imeListener != null && !fieldAnnounced) {
                     fieldAnnounced = true;
-                    imeListener.onTextField(true, null);
+                    imeListener.onTextField(true, message.textFieldLabel,
+                            message.textFieldValue);
                 }
                 break;
+            }
+            case RemoteMessages.F_IME_BATCH_EDIT: {
+                if (message.hasBatchCounters) {
+                    if (!hasImeCounter && message.batchImeCounter > 0) {
+                        imeCounter = message.batchImeCounter;
+                        hasImeCounter = true;
+                    }
+                    if (!hasFieldCounter) {
+                        textFieldCounter = message.batchFieldCounter;
+                        hasFieldCounter = true;
+                    }
+                    boolean advanced = lastEditFieldCounter >= 0
+                            && message.batchFieldCounter != lastEditFieldCounter;
+                    ProtoLog.add("TV echoed batch edit: field_counter=" + message.batchFieldCounter
+                            + " (last edit used " + lastEditFieldCounter + ")"
+                            + (lastEditFieldCounter < 0 ? ""
+                                    : advanced ? " - advanced, the TV took it"
+                                            : " - unchanged, the TV did not take it"));
+                }
+                textFieldSeenAt = System.currentTimeMillis();
+                if (imeListener != null && !fieldAnnounced) {
+                    fieldAnnounced = true;
+                    imeListener.onTextField(true, null, null);
+                }
+                break;
+            }
             default:
-                ProtoLog.add("TV sent unhandled field " + message.field);
+                ProtoLog.add("TV sent unhandled field " + message.field + " (" + frame.length
+                        + " bytes)");
                 break;
         }
     }
@@ -503,6 +623,7 @@ public final class RemoteClient implements Closeable {
                         }
                     } catch (Throwable t) {
                         ProtoLog.add("write failed: " + t);
+                        failSession(t);
                     }
                 }
             });
@@ -569,6 +690,7 @@ public final class RemoteClient implements Closeable {
      */
     @Override
     public void close() {
+        closedByUs = true;
         closed = true;
         sender.shutdownNow();
         SSLSocket taken;

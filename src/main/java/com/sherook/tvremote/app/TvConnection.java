@@ -66,13 +66,15 @@ public final class TvConnection {
         void onVolume(int level, int max, boolean muted);
 
         /** The TV showed or dropped its text field. */
-        void onTextField(boolean focused, String label);
+        void onTextField(boolean focused, String label, String value);
     }
 
     private final Factory factory;
     private final Dispatcher dispatcher;
     private volatile Session session;
     private volatile State state = State.NONE;
+    /** Set only when the TV reported started=false: positive evidence the set is not running. */
+    private volatile boolean tvReportedBooting;
     private volatile String detail = "Not connected";
     private volatile Listener listener;
     private volatile boolean closed;
@@ -310,7 +312,19 @@ public final class TvConnection {
         if (state == State.READY) {
             return;
         }
+        tvReportedBooting = true;
         setState(State.CONNECTING, "The TV is starting up...");
+    }
+
+    /**
+     * True only when the TV itself said it is not started.
+     *
+     * <p>This is the only evidence the app has that the set is off. A CONNECTING state, a failed
+     * attempt or a silent socket is not evidence: a TV that is on but slow to answer looks exactly
+     * the same, and sending it a POWER key would switch it off.
+     */
+    public boolean evidenceTvIsOff() {
+        return tvReportedBooting;
     }
 
     /** Picks the connection back up, if the app had one. */
@@ -431,16 +445,31 @@ public final class TvConnection {
     }
 
     /** Called by the session adapter when the TV finishes the handshake. */
-    public void markReady() {
-        if (!closed) {
-            setState(State.READY, "Connected");
+    public void markReady(Session source) {
+        if (closed) {
+            return;
         }
+        synchronized (this) {
+            if (source != null && source != session) {
+                // A replaced session finishing late must not make the new one look ready.
+                return;
+            }
+            // The set is up: whatever it said while booting no longer describes it.
+            tvReportedBooting = false;
+        }
+        setState(State.READY, "Connected");
     }
 
     /** Called by the session adapter when the connection ends. */
-    public void markLost(String reason) {
+    public void markLost(Session source, String reason) {
         if (closed) {
             return;
+        }
+        synchronized (this) {
+            if (source != null && source != session) {
+                // A stale session's goodbye. The live session is somebody else's business.
+                return;
+            }
         }
         Session lost = session;
         session = null;
@@ -490,13 +519,13 @@ public final class TvConnection {
     }
 
     /** Called by the session adapter when the TV shows or drops a text field. */
-    public void onTextField(final boolean focused, final String label) {
+    public void onTextField(final boolean focused, final String label, final String value) {
         final Listener current = listener;
         if (current != null) {
             dispatcher.post(new Runnable() {
                 @Override
                 public void run() {
-                    current.onTextField(focused, label);
+                    current.onTextField(focused, label, value);
                 }
             });
         }
@@ -544,6 +573,10 @@ public final class TvConnection {
             return "The TV is not answering at " + host + ". It may be asleep, or its address may "
                     + "have changed. Tap the name at the top to pick it again.";
         }
+        if (cause instanceof com.sherook.tvremote.net.TvErrors.NotThePairedTvException) {
+            return "The TV at this address is not the one this phone paired with. If you changed "
+                    + "the TV, forget it and pair again.";
+        }
         if (cause instanceof com.sherook.tvremote.net.TvErrors.NotAndroidTvException) {
             return "The TV refused the session. On the TV, open Settings > Apps > See all apps > "
                     + "Show system apps > Android TV Remote Service > Storage > Clear data, then pair again.";
@@ -570,6 +603,10 @@ public final class TvConnection {
     private static String plainSentence(Throwable cause) {
         if (cause == null) {
             return "Disconnected";
+        }
+        if (cause instanceof com.sherook.tvremote.net.TvErrors.NotThePairedTvException) {
+            return "The TV at this address is not the one this phone paired with. If you changed "
+                    + "the TV, forget it and pair again.";
         }
         if (cause instanceof com.sherook.tvremote.net.TvErrors.TvBootTimeoutException) {
             return "The TV did not finish starting up, so it was not woken.";

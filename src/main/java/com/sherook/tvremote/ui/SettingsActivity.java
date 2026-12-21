@@ -62,7 +62,7 @@ public class SettingsActivity extends Activity {
         content.addView(sectionHeader("Appearance"));
         content.addView(appearanceCard());
 
-        content.addView(sectionHeader("Keyboard and voice"));
+        content.addView(sectionHeader("Keyboard"));
         content.addView(keyboardCard());
 
         content.addView(sectionHeader("Power on"));
@@ -652,7 +652,7 @@ public class SettingsActivity extends Activity {
         return segment;
     }
 
-    // ------------------------------------------------------------------ keyboard and voice
+    // ------------------------------------------------------------------ keyboard
 
     private View keyboardCard() {
         LinearLayout card = card();
@@ -682,42 +682,6 @@ public class SettingsActivity extends Activity {
                 }));
         card.addView(divider());
 
-        card.addView(switchRow("Voice sends automatically",
-                Appearance.voiceSendsAutomatically(), new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        Appearance.save(SettingsActivity.this,
-                                Appearance.snapshot().withVoiceAuto(!Appearance.voiceSendsAutomatically()));
-                        apply();
-                    }
-                }));
-        card.addView(divider());
-
-        card.addView(valueRow("Voice language", "Phone language", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                new android.app.AlertDialog.Builder(SettingsActivity.this)
-                        .setTitle("Voice language")
-                        .setMessage("Dictation uses the phone's speech recognition, so it follows "
-                                + "the phone's language. Change it in the phone's voice input "
-                                + "settings.")
-                        .setNegativeButton("Close", null)
-                        .setPositiveButton("Phone settings",
-                                new android.content.DialogInterface.OnClickListener() {
-                                    @Override
-                                    public void onClick(android.content.DialogInterface dialog,
-                                            int which) {
-                                        try {
-                                            startActivity(new android.content.Intent(
-                                                    android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS));
-                                        } catch (RuntimeException e) {
-                                            // some phones do not expose that screen
-                                        }
-                                    }
-                                })
-                        .show();
-            }
-        }));
         return card;
     }
 

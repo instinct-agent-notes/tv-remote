@@ -36,7 +36,7 @@ public class VolumeDispatchTest {
         }
 
         @Override
-        public void onTextField(boolean focused, String label) {
+        public void onTextField(boolean focused, String label, String value) {
             thread.set(Thread.currentThread());
             events.add("field:" + focused + ":" + label);
         }
