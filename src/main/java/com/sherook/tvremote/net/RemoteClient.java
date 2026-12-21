@@ -90,8 +90,21 @@ public final class RemoteClient implements Closeable {
     }
 
     private ImeListener imeListener;
+    /**
+     * The TV's own IME counter, adopted from app_info.counter of the TV's field 20.
+     *
+     * <p>Text edits have to echo this, not a counter of our own: a stale or invented counter makes
+     * the TV drop the edit without an error, which is exactly how "type and nothing appears" looks.
+     */
     private int imeCounter;
+    private boolean hasImeCounter;
+    /** The TV's field counter, from field 20; the field-21 echo is only a fallback. */
     private int textFieldCounter;
+    private boolean hasFieldCounter;
+    /** Our own app_info.counter for the keyboard registration. Never used for text. */
+    private int registrationCounter;
+    /** The field counter the last edit carried, so the TV's echo can be compared with it. */
+    private int lastEditFieldCounter = -1;
     private boolean imeOffered;
 
     private int port = REMOTE_PORT;
@@ -321,9 +334,9 @@ public final class RemoteClient implements Closeable {
         if (text == null || text.length() == 0) {
             return;
         }
-        imeCounter++;
-        send(RemoteMessages.imeKeyInject(imeCounter, text, text.length(), text.length(),
-                "TV Remote"));
+        // Text goes out as a batch edit, the one channel the protocol defines for it. Field 20 is
+        // the TV's own message; a phone-sent field 20 was never seen to be accepted.
+        sendText(text);
     }
 
     /** True when the TV has told us it has a field open recently. */
@@ -339,15 +352,18 @@ public final class RemoteClient implements Closeable {
 
     public void sendText(String text) throws IOException {
         String value = text == null ? "" : text;
-        imeCounter++;
-        send(RemoteMessages.imeBatchEdit(imeCounter, textFieldCounter, value, value.length(),
-                value.length()));
+        int ime = imeCounter;
+        int field = textFieldCounter;
+        lastEditFieldCounter = field;
+        ProtoLog.add("text edit: ime_counter=" + ime + " field_counter=" + field
+                + " value=" + value.length() + " chars"
+                + (hasFieldCounter ? "" : " (the TV has not told us a field counter yet)"));
+        send(RemoteMessages.imeBatchEdit(ime, field, value, value.length(), value.length()));
     }
 
     /** Registers the phone as an available keyboard. Harmless if the TV ignores it. */
     public void sendImeKeyInject() throws IOException {
-        imeCounter++;
-        send(RemoteMessages.imeKeyInject(imeCounter, "", 0, 0, "TV Remote"));
+        send(RemoteMessages.imeKeyInject(++registrationCounter, "", 0, 0, "TV Remote"));
     }
 
     private void handle(byte[] frame) throws IOException {
@@ -388,7 +404,8 @@ public final class RemoteClient implements Closeable {
                     ready = true;
                     if (imeOffered) {
                         // Register the phone as an available keyboard once the session is up.
-                        sendQuietly(RemoteMessages.imeKeyInject(++imeCounter, "", 0, 0, "TV Remote"));
+                        sendQuietly(RemoteMessages.imeKeyInject(++registrationCounter, "", 0, 0,
+                                "TV Remote"));
                     }
                     if (listener != null) {
                         listener.onReady(deviceInfo);
@@ -443,20 +460,57 @@ public final class RemoteClient implements Closeable {
                     listener.onVolume(message.volumeLevel, message.volumeMax, message.volumeMuted);
                 }
                 break;
-            case RemoteMessages.F_IME_KEY_INJECT:
-            case RemoteMessages.F_IME_BATCH_EDIT:
-                // Field 20 is the IME channel talking back: the set acknowledges the injected key
-                // (43 bytes in his log) or reports the state of its field. Treat it as proof that
-                // the TV has a live text field, which is what the UI needs to stop saying "open a
-                // text field first", and stop logging it as unhandled on every connection.
+            case RemoteMessages.F_IME_KEY_INJECT: {
+                // The TV's live IME state. app_info.counter and text_field_status.counter_field
+                // are the values text edits must echo; the same numbers in a field-21 echo are a
+                // stale placeholder, so they are only a fallback.
+                if (message.hasImeCounter && message.imeCounter > 0) {
+                    imeCounter = message.imeCounter;
+                    hasImeCounter = true;
+                }
+                if (message.hasFieldCounter && message.textFieldCounter > 0) {
+                    textFieldCounter = message.textFieldCounter;
+                    hasFieldCounter = true;
+                }
+                ProtoLog.add("TV IME state: ime_counter=" + message.imeCounter
+                        + " field_counter=" + message.textFieldCounter
+                        + " value=" + (message.textFieldValue == null ? 0
+                                : message.textFieldValue.length()) + " chars");
+                textFieldSeenAt = System.currentTimeMillis();
+                if (imeListener != null && !fieldAnnounced) {
+                    fieldAnnounced = true;
+                    imeListener.onTextField(true, message.textFieldLabel);
+                }
+                break;
+            }
+            case RemoteMessages.F_IME_BATCH_EDIT: {
+                if (message.hasBatchCounters) {
+                    if (!hasImeCounter && message.batchImeCounter > 0) {
+                        imeCounter = message.batchImeCounter;
+                        hasImeCounter = true;
+                    }
+                    if (!hasFieldCounter) {
+                        textFieldCounter = message.batchFieldCounter;
+                        hasFieldCounter = true;
+                    }
+                    boolean advanced = lastEditFieldCounter >= 0
+                            && message.batchFieldCounter != lastEditFieldCounter;
+                    ProtoLog.add("TV echoed batch edit: field_counter=" + message.batchFieldCounter
+                            + " (last edit used " + lastEditFieldCounter + ")"
+                            + (lastEditFieldCounter < 0 ? ""
+                                    : advanced ? " - advanced, the TV took it"
+                                            : " - unchanged, the TV did not take it"));
+                }
                 textFieldSeenAt = System.currentTimeMillis();
                 if (imeListener != null && !fieldAnnounced) {
                     fieldAnnounced = true;
                     imeListener.onTextField(true, null);
                 }
                 break;
+            }
             default:
-                ProtoLog.add("TV sent unhandled field " + message.field);
+                ProtoLog.add("TV sent unhandled field " + message.field + " (" + frame.length
+                        + " bytes)");
                 break;
         }
     }

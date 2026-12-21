@@ -29,6 +29,47 @@ public class ImeTest {
         return inner;
     }
 
+    /** The TV's field 20 carries the live counters a text edit has to echo. */
+    @Test
+    public void aFieldTwentyFromTheTvYieldsItsCounters() throws IOException {
+        byte[] frame = Proto.build(outer -> Proto.writeMessage(outer,
+                RemoteMessages.F_IME_KEY_INJECT,
+                Proto.build(inject -> {
+                    Proto.writeMessage(inject, 1, Proto.build(appInfo -> {
+                        Proto.writeInt(appInfo, 1, 41);
+                        Proto.writeString(appInfo, 10, "TV Remote");
+                    }));
+                    Proto.writeMessage(inject, 2, Proto.build(status -> {
+                        Proto.writeInt(status, 1, 7);
+                        Proto.writeString(status, 2, "abc");
+                        Proto.writeString(status, 6, "Search");
+                    }));
+                })));
+        RemoteMessages.Parsed parsed = RemoteMessages.parse(frame);
+        assertEquals(RemoteMessages.F_IME_KEY_INJECT, parsed.field);
+        assertTrue("the app_info counter must be read", parsed.hasImeCounter);
+        assertEquals(41, parsed.imeCounter);
+        assertTrue("the field counter must be read", parsed.hasFieldCounter);
+        assertEquals(7, parsed.textFieldCounter);
+        assertEquals("Search", parsed.textFieldLabel);
+    }
+
+    /** The TV's field-21 echo carries counters too, but they are only a fallback. */
+    @Test
+    public void aFieldTwentyOneEchoCarriesCountersAsAFallback() throws IOException {
+        byte[] frame = Proto.build(outer -> Proto.writeMessage(outer,
+                RemoteMessages.F_IME_BATCH_EDIT,
+                Proto.build(batch -> {
+                    Proto.writeInt(batch, 1, 12);
+                    Proto.writeInt(batch, 2, 5);
+                })));
+        RemoteMessages.Parsed parsed = RemoteMessages.parse(frame);
+        assertEquals(RemoteMessages.F_IME_BATCH_EDIT, parsed.field);
+        assertTrue(parsed.hasBatchCounters);
+        assertEquals(12, parsed.batchImeCounter);
+        assertEquals(5, parsed.batchFieldCounter);
+    }
+
     @Test
     public void keyInjectAsksTheTvForAKeyboardOnFieldTwenty() throws IOException {
         byte[] message = RemoteMessages.imeKeyInject(7, "hello", 5, 5, "Search");
