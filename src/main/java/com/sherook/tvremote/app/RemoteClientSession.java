@@ -40,8 +40,8 @@ public final class RemoteClientSession implements TvConnection.Session {
         client.setExpectedFingerprint(expectedFingerprint, recorder);
         client.setImeListener(new RemoteClient.ImeListener() {
             @Override
-            public void onTextField(boolean focused, String label) {
-                connection.onTextField(focused, label);
+            public void onTextField(boolean focused, String label, String value) {
+                connection.onTextField(focused, label, value);
             }
         });
     }

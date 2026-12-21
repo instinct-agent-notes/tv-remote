@@ -58,12 +58,17 @@ final class TextSheet {
             new com.sherook.tvremote.app.TypeQueue();
     private boolean fieldReady;
     private String label;
+    /** True while the sheet is copying the TV's text into its own field, so it sends nothing. */
+    private boolean adopting;
+    /** The text the TV reported, so a repeated report changes nothing. */
+    private String tvText = "";
 
-    TextSheet(Activity activity, Host host, boolean fieldReady, String label) {
+    TextSheet(Activity activity, Host host, boolean fieldReady, String label, String value) {
         this.activity = activity;
         this.host = host;
         this.fieldReady = fieldReady;
         this.label = label;
+        this.tvText = value == null ? "" : value;
 
         dialog = new Dialog(activity);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -191,11 +196,39 @@ final class TextSheet {
 
             @Override
             public void afterTextChanged(Editable s) {
+                if (adopting) {
+                    return;
+                }
                 onTyped(s.toString());
             }
         });
 
-        updateState(fieldReady, label);
+        adoptTvText(tvText);
+        updateState(fieldReady, label, tvText);
+    }
+
+    /**
+     * Puts the TV's own field text in the box, so he sees what is already on the set.
+     *
+     * <p>While he is typing here the TV's echo is behind him, so his text wins; once the field loses
+     * focus, the TV's version is adopted again.
+     */
+    void adoptTvText(String value) {
+        String incoming = value == null ? "" : value;
+        tvText = incoming;
+        if (incoming.equals(field.getText().toString())) {
+            lastSent = incoming;
+            return;
+        }
+        if (field.hasFocus()) {
+            return;
+        }
+        adopting = true;
+        field.setText(incoming);
+        field.setSelection(incoming.length());
+        adopting = false;
+        lastSent = incoming;
+        queue.reset();
     }
 
     void show() {
@@ -214,10 +247,13 @@ final class TextSheet {
     }
 
     /** The TV showed or dropped its text field. */
-    void updateState(boolean ready, String label) {
+    void updateState(boolean ready, String label, String value) {
         boolean wasReady = fieldReady;
         fieldReady = ready;
         this.label = label;
+        if (value != null) {
+            adoptTvText(value);
+        }
         if (status != null) {
             if (ready) {
                 status.setText(label == null || label.length() == 0

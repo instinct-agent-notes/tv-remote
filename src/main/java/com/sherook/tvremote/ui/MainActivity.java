@@ -72,6 +72,10 @@ public class MainActivity extends Activity implements TvConnection.Listener {
     private TextSheet textSheet;
     private boolean textFieldReady;
     private String textFieldLabel;
+    private String textFieldValue = "";
+    /** When the typing sheet may open on its own, and when it must stay shut. */
+    private final com.sherook.tvremote.app.ImeSheetPolicy imePolicy =
+            new com.sherook.tvremote.app.ImeSheetPolicy();
     private boolean waking;
 
     /** How long one look-for-the-TV pass runs before it gives up and stops browsing. */
@@ -719,15 +723,37 @@ public class MainActivity extends Activity implements TvConnection.Listener {
     // ---------------------------------------------------------------- text
 
     @Override
-    public void onTextField(boolean focused, String label) {
+    public void onTextField(boolean focused, String label, String value) {
         if (isFinishing() || isDestroyed()) {
             return;
         }
         textFieldReady = focused;
         textFieldLabel = label;
+        textFieldValue = value == null ? "" : value;
         if (textSheet != null && textSheet.isShowing()) {
-            textSheet.updateState(focused, label);
+            textSheet.updateState(focused, label, textFieldValue);
+        } else if (focused) {
+            // The TV has a field open: offer the keyboard, unless something else has the screen.
+            if (imePolicy.shouldOpen(fieldKey(label), canOpenSheetNow())) {
+                openTextSheet();
+            }
         }
+        if (!focused) {
+            imePolicy.onFieldClosed();
+        }
+    }
+
+    /** What the TV calls this field. Apps that do not name one all share a placeholder. */
+    private static String fieldKey(String label) {
+        return label == null || label.trim().length() == 0 ? "the TV's text field" : label.trim();
+    }
+
+    /** True only when a dialog of ours would not be taking the screen from something else. */
+    private boolean canOpenSheetNow() {
+        return !isFinishing() && !isDestroyed()
+                && hasWindowFocus()
+                && connection.state() == TvConnection.State.READY
+                && connection.imeAvailable();
     }
 
     private void openTextSheet() {
@@ -764,8 +790,10 @@ public class MainActivity extends Activity implements TvConnection.Listener {
             @Override
             public void onClosed() {
                 textSheet = null;
+                // Closing it is a decision: the same field must not bring it back.
+                imePolicy.onSheetClosed(fieldKey(textFieldLabel));
             }
-        }, textFieldReady, textFieldLabel);
+        }, textFieldReady, textFieldLabel, textFieldValue);
         textSheet.show();
     }
 
