@@ -299,19 +299,25 @@ public final class RemoteClient implements Closeable {
         }
         try {
             while (!closed) {
-                byte[] frame = Proto.readDelimited(stream);
+                boolean[] partial = new boolean[1];
+                byte[] frame;
+                try {
+                    frame = Proto.readDelimited(stream, partial);
+                } catch (java.net.SocketTimeoutException quiet) {
+                    if (partial[0]) {
+                        // Half a message was consumed. Every later byte would be read as if it were
+                        // the start of a frame, so the session is finished, not idle.
+                        throw new IOException("the TV stopped in the middle of a message", quiet);
+                    }
+                    // The service pings every 5 seconds while a phone is active, but only about
+                    // every two minutes when the TV is idle. Silence is not a broken connection.
+                    ProtoLog.add("no traffic for " + (READ_TIMEOUT_MS / 1000) + "s, still open");
+                    continue;
+                }
                 if (frame == null) {
                     break;
                 }
                 handle(frame);
-            }
-        } catch (java.net.SocketTimeoutException quiet) {
-            // The service pings every 5 seconds while a phone is active, but only about every two
-            // minutes when the TV is idle. Silence is not a broken connection.
-            ProtoLog.add("no traffic for " + (READ_TIMEOUT_MS / 1000) + "s, still open");
-            if (!closed) {
-                readLoop();
-                return;
             }
         } catch (Throwable t) {
             failure = t;
@@ -321,9 +327,36 @@ public final class RemoteClient implements Closeable {
             closed = true;
             ready = false;
             ProtoLog.add("connection closed");
+            // One report per session, and never one for a close the app asked for.
             if (wasOpen && !closedByUs && listener != null) {
                 listener.onDisconnected(failure);
             }
+        }
+    }
+
+    /**
+     * Ends this session because writing to it failed.
+     *
+     * <p>A failed write used to be logged and forgotten: the socket stayed open, the app said
+     * "Connected" and every later key press vanished. A dead connection has to look dead.
+     */
+    private void failSession(Throwable cause) {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        ready = false;
+        SSLSocket taken;
+        synchronized (this) {
+            taken = socket;
+            socket = null;
+            input = null;
+            output = null;
+        }
+        SocketCloser.closeQuietly(taken);
+        ProtoLog.add("write failed, session ended: " + cause);
+        if (!closedByUs && listener != null) {
+            listener.onDisconnected(cause);
         }
     }
 
@@ -534,6 +567,7 @@ public final class RemoteClient implements Closeable {
                         }
                     } catch (Throwable t) {
                         ProtoLog.add("write failed: " + t);
+                        failSession(t);
                     }
                 }
             });
