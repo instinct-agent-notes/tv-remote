@@ -4,6 +4,21 @@ This repository starts at 1.2.0. Earlier builds (1.0.0 to 1.1.12) were shipped a
 the project was developed without version control, so they have no tags, commits or diffs here. Their
 notes are reconstructed from the build reports sent with each one, in [HISTORY.md](HISTORY.md).
 
+## 1.2.13 - versionCode 37
+
+Two changes: the typing sheet opens by itself when the TV has a text field, and it shows the text
+already in that field.
+
+- **The sheet opens when the TV asks for text.** When a field on the TV gains focus the app now opens
+  the typing sheet on its own, instead of waiting for the keyboard button. It stays shut unless the
+  app is in front and focused, so it cannot pop over a dialog or from the background, and once it has
+  been closed for a field it does not come back for that field. A different field, or the same one
+  after it closed, may open it again.
+- **The TV's own text is in the box.** The field's current value and its label are shown when the
+  sheet opens, and the box follows what the TV reports. While the phone's box has focus the phone's
+  text wins, because the TV's echo is behind the typing; when the box is not focused the TV's version
+  is adopted.
+
 ## 1.2.12 - versionCode 36
 
 One change: typing to the TV now carries the counters the TV asked for, which is why text was

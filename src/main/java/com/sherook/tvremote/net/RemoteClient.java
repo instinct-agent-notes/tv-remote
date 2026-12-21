@@ -86,7 +86,7 @@ public final class RemoteClient implements Closeable {
 
     /** Told when the TV shows or drops its text field. */
     public interface ImeListener {
-        void onTextField(boolean focused, String label);
+        void onTextField(boolean focused, String label, String value);
     }
 
     private ImeListener imeListener;
@@ -511,7 +511,8 @@ public final class RemoteClient implements Closeable {
                         + " label=" + message.textFieldLabel
                         + " value=" + message.textFieldValue);
                 if (imeListener != null) {
-                    imeListener.onTextField(focused, message.textFieldLabel);
+                    imeListener.onTextField(focused, message.textFieldLabel,
+                            message.textFieldValue);
                 }
                 break;
             }
@@ -543,7 +544,8 @@ public final class RemoteClient implements Closeable {
                 textFieldSeenAt = System.currentTimeMillis();
                 if (imeListener != null && !fieldAnnounced) {
                     fieldAnnounced = true;
-                    imeListener.onTextField(true, message.textFieldLabel);
+                    imeListener.onTextField(true, message.textFieldLabel,
+                            message.textFieldValue);
                 }
                 break;
             }
@@ -568,7 +570,7 @@ public final class RemoteClient implements Closeable {
                 textFieldSeenAt = System.currentTimeMillis();
                 if (imeListener != null && !fieldAnnounced) {
                     fieldAnnounced = true;
-                    imeListener.onTextField(true, null);
+                    imeListener.onTextField(true, null, null);
                 }
                 break;
             }
