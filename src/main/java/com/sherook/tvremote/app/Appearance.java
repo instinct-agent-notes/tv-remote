@@ -44,7 +44,6 @@ public final class Appearance {
     private static boolean volumePill = true;
     private static boolean typeOnTv = true;
     private static boolean keyboardAuto = true;
-    private static boolean voiceAuto = false;
     private static boolean wakeOnLan = true;
     private static boolean wakeOnLaunch = false;
     private static float pointerSensitivity = PointerSpeed.DEFAULT;
@@ -71,7 +70,6 @@ public final class Appearance {
         map.put("show_volume_pill", String.valueOf(prefs.getBoolean("show_volume_pill", true)));
         map.put("type_on_tv", String.valueOf(prefs.getBoolean("type_on_tv", true)));
         map.put("keyboard_auto", String.valueOf(prefs.getBoolean("keyboard_auto", true)));
-        map.put("voice_auto", String.valueOf(prefs.getBoolean("voice_auto", false)));
         pointerSensitivity = Math.max(PointerSpeed.MIN, Math.min(PointerSpeed.MAX,
                 prefs.getFloat(KEY_POINTER_SENSITIVITY, PointerSpeed.DEFAULT)));
         map.put("wake_on_lan", String.valueOf(prefs.getBoolean("wake_on_lan", true)));
@@ -82,7 +80,7 @@ public final class Appearance {
     /** The current settings as a plain snapshot, for the tests and for saving. */
     public static SettingsSnapshot snapshot() {
         return new SettingsSnapshot(theme.id, accent, font, columns, buttonSize, mediaRow, pageDots,
-                channelPill, volumePill, typeOnTv, keyboardAuto, voiceAuto, wakeOnLan, wakeOnLaunch);
+                channelPill, volumePill, typeOnTv, keyboardAuto, wakeOnLan, wakeOnLaunch);
     }
 
     public static void save(Context context, SettingsSnapshot snapshot) {
@@ -101,8 +99,7 @@ public final class Appearance {
                 .putBoolean("show_volume_pill", volumePill)
                 .putBoolean("type_on_tv", typeOnTv)
                 .putBoolean("keyboard_auto", keyboardAuto)
-                .putBoolean("voice_auto", voiceAuto)
-                .putBoolean("wake_on_lan", wakeOnLan)
+                                .putBoolean("wake_on_lan", wakeOnLan)
                 .putBoolean("wake_on_launch", wakeOnLaunch)
                 .apply();
     }
@@ -119,7 +116,6 @@ public final class Appearance {
         volumePill = snapshot.volumePill;
         typeOnTv = snapshot.typeOnTv;
         keyboardAuto = snapshot.keyboardAuto;
-        voiceAuto = snapshot.voiceAuto;
         wakeOnLan = snapshot.wakeOnLan;
         wakeOnLaunch = snapshot.wakeOnLaunch;
     }
@@ -148,9 +144,6 @@ public final class Appearance {
         return keyboardAuto;
     }
 
-    public static boolean voiceSendsAutomatically() {
-        return voiceAuto;
-    }
 
     public static boolean wakeOnLan() {
         return wakeOnLan;
