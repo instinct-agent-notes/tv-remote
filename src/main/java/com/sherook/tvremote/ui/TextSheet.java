@@ -307,15 +307,20 @@ final class TextSheet {
             @Override
             public void run() {
                 boolean ok = host.typeText(value);
+                if (!ok) {
+                    // Release the queue: the text owed stays, and the next character sends it.
+                    queue.failed();
+                    CrashLog.log("typing did not reach the TV");
+                    return;
+                }
                 String next = queue.sent();
                 while (next != null) {
                     if (!host.typeText(next)) {
-                        break;
+                        queue.failed();
+                        CrashLog.log("typing did not reach the TV");
+                        return;
                     }
                     next = queue.sent();
-                }
-                if (!ok) {
-                    CrashLog.log("typing did not reach the TV");
                 }
             }
         }, "tv-type").start();
