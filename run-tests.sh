@@ -39,5 +39,6 @@ java -cp "build/classes:build/test-classes:src/test/resources:libs/junit-4.13.2.
   com.sherook.tvremote.PairingFlowTest \
   com.sherook.tvremote.ArpTableTest \
   com.sherook.tvremote.TypeQueueTest \
+  com.sherook.tvremote.TextFieldLogTest \
   com.sherook.tvremote.PointerSpeedTest \
   com.sherook.tvremote.KeyRepeatTest
