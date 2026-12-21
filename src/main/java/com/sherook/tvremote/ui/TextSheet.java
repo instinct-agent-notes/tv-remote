@@ -39,8 +39,6 @@ final class TextSheet {
         /** Commits the field on the TV, the way Enter does. */
         boolean sendEnter();
 
-        void startVoice();
-
         void onClosed();
     }
 
@@ -142,7 +140,7 @@ final class TextSheet {
         sheet.addView(field, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // mic + send
+        // send
         LinearLayout actions = new LinearLayout(activity);
         actions.setOrientation(LinearLayout.HORIZONTAL);
         actions.setGravity(Gravity.CENTER_VERTICAL);
@@ -150,17 +148,6 @@ final class TextSheet {
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(activity, 52));
         actionsParams.topMargin = Ui.dp(activity, 14);
         actions.setLayoutParams(actionsParams);
-
-        ImageButton mic = Ui.iconButton(activity, R.drawable.ic_mic, 52, Ui.SURFACE_RAISED, Ui.ACCENT);
-        mic.setContentDescription("Dictate");
-        mic.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                host.startVoice();
-            }
-        });
-        actions.addView(mic, new LinearLayout.LayoutParams(
-                Ui.dp(activity, 52), Ui.dp(activity, 52)));
 
         TextView send = new TextView(activity);
         send.setText("Send to the TV");
@@ -181,15 +168,6 @@ final class TextSheet {
         });
         actions.addView(send, sendParams);
         sheet.addView(actions);
-
-        TextView hint = new TextView(activity);
-        hint.setText("Dictation uses the phone's speech recognition; the words land here before they are sent.");
-        hint.setTextColor(Ui.TEXT_DIM);
-        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, Ui.dp(activity, 12), 0, 0);
-        Ui.applyFont(hint);
-        sheet.addView(hint);
 
         dialog.setContentView(sheet);
         Window window = dialog.getWindow();
@@ -233,19 +211,6 @@ final class TextSheet {
         cancelPending();
         dialog.dismiss();
         host.onClosed();
-    }
-
-    /** Fills the field with dictated text without sending it yet. */
-    void setVoiceText(String text) {
-        if (text == null) {
-            return;
-        }
-        field.setText(text);
-        field.setSelection(field.getText().length());
-        if (com.sherook.tvremote.app.Appearance.voiceSendsAutomatically()) {
-            flush();
-            dismiss();
-        }
     }
 
     /** The TV showed or dropped its text field. */

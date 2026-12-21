@@ -73,7 +73,6 @@ public class MainActivity extends Activity implements TvConnection.Listener {
     private boolean textFieldReady;
     private String textFieldLabel;
     private boolean waking;
-    private static final int REQUEST_SPEECH = 2;
 
     /** How long one look-for-the-TV pass runs before it gives up and stops browsing. */
     private static final long HOST_REFRESH_MS = 12000;
@@ -578,8 +577,8 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         gridParams.rightMargin = Ui.dp(this, 10);
         grid.setLayoutParams(gridParams);
         int[] icons = {R.drawable.ic_home, R.drawable.ic_menu, R.drawable.ic_keyboard,
-                R.drawable.ic_back, R.drawable.ic_mic, R.drawable.ic_mute};
-        int[] codes = {KeyCodes.HOME, KeyCodes.MENU, -1, KeyCodes.BACK, -2, KeyCodes.MUTE};
+                R.drawable.ic_back, R.drawable.ic_mute};
+        int[] codes = {KeyCodes.HOME, KeyCodes.MENU, -1, KeyCodes.BACK, KeyCodes.MUTE};
         int perRow = com.sherook.tvremote.app.LayoutSpec.gridColumns(screenWidthDp(),
                 com.sherook.tvremote.app.Appearance.snapshot());
         int buttonDp = buttonSizeDp(perRow);
@@ -621,8 +620,6 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                 public void onClick(View v) {
                     if (keyCode == -1) {
                         openTextSheet();
-                    } else if (keyCode == -2) {
-                        showMicrophoneNotice();
                     } else {
                         sendKey(keyCode);
                     }
@@ -716,7 +713,7 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         return half;
     }
 
-    // ---------------------------------------------------------------- text and voice
+    // ---------------------------------------------------------------- text
 
     @Override
     public void onTextField(boolean focused, String label) {
@@ -760,10 +757,6 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                 return connection.send(KeyCodes.ENTER) == TvConnection.SendResult.SENT;
             }
 
-            @Override
-            public void startVoice() {
-                startVoice();
-            }
 
             @Override
             public void onClosed() {
@@ -773,18 +766,6 @@ public class MainActivity extends Activity implements TvConnection.Listener {
         textSheet.show();
     }
 
-    /** The phone's speech recognition; the app itself never records audio. */
-    private void startVoice() {
-        try {
-            Intent intent = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            intent.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say what to type");
-            startActivityForResult(intent, REQUEST_SPEECH);
-        } catch (RuntimeException e) {
-            toast("No speech recognition app on this phone");
-        }
-    }
 
     // ---------------------------------------------------------------- wake on LAN
 
@@ -995,13 +976,6 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                 .show();
     }
 
-    private void showMicrophoneNotice() {
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("Microphone")
-                .setMessage("Voice search is a streamed audio session in the protocol, not a single key. It is not part of this version.")
-                .setPositiveButton("OK", null)
-                .show();
-    }
 
     // ---------------------------------------------------------------- actions
 
@@ -1272,16 +1246,6 @@ public class MainActivity extends Activity implements TvConnection.Listener {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQUEST_SPEECH) {
-            if (resultCode == RESULT_OK && data != null) {
-                java.util.ArrayList<String> results =
-                        data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
-                if (results != null && !results.isEmpty() && textSheet != null) {
-                    textSheet.setVoiceText(results.get(0));
-                }
-            }
-            return;
-        }
         if (requestCode == REQUEST_PAIR && resultCode == RESULT_OK && data != null) {
             String host = data.getStringExtra(PairActivity.EXTRA_HOST);
             String name = data.getStringExtra(PairActivity.EXTRA_NAME);
