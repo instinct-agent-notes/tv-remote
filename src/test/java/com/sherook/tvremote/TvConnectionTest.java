@@ -124,8 +124,40 @@ public class TvConnectionTest {
         assertTrue("the TV said started=false: now the app knows", connection.evidenceTvIsOff());
         session.release.countDown();
         awaitState(connection, TvConnection.State.READY);
-        connection.markReady();
+        connection.markReady(session);
         assertTrue("once the set is up, that evidence is gone", !connection.evidenceTvIsOff());
+    /** A replaced session's late goodbye must not touch the session that replaced it. */
+    @Test
+    public void aStaleSessionCannotTearDownTheLiveOne() throws Exception {
+        final List<FakeSession> opened = new ArrayList<FakeSession>();
+        TvConnection connection = new TvConnection(new TvConnection.Factory() {
+            @Override
+            public TvConnection.Session open(String host) {
+                FakeSession session = new FakeSession(false);
+                opened.add(session);
+                return session;
+            }
+        });
+        connection.setRetryBackoffMillis(5, 5);
+        connection.requestConnect("127.0.0.1");
+        awaitState(connection, TvConnection.State.READY);
+        FakeSession first = opened.get(0);
+        // A second connect replaces the session, exactly as a host refresh or a resume does.
+        connection.connect("127.0.0.1");
+        long deadline = System.currentTimeMillis() + 3000;
+        while (opened.size() < 2 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+        }
+        assertEquals("the second session must have been opened", 2, opened.size());
+        FakeSession second = opened.get(1);
+        awaitState(connection, TvConnection.State.READY);
+        // The first session's reader now reports that it ended.
+        connection.markLost(first, "The connection to the TV was lost");
+        Thread.sleep(50);
+        assertTrue("the live session must stay open", second.open);
+        assertEquals("the live session must stay ready", TvConnection.State.READY, connection.state());
+        assertEquals("and must still take key presses", TvConnection.SendResult.SENT,
+                connection.send(1));
     }
 
     @Test
@@ -181,7 +213,7 @@ public class TvConnectionTest {
         while (System.currentTimeMillis() < deadline && connection.state() != TvConnection.State.CONNECTING) {
             Thread.sleep(5);
         }
-        connection.markReady();
+        connection.markReady(null);
         awaitState(connection, TvConnection.State.READY);
         assertEquals("Connected", connection.statusText());
         assertEquals(TvConnection.SendResult.SENT, connection.send(20));
@@ -234,9 +266,9 @@ public class TvConnectionTest {
         FakeSession session = new FakeSession(false);
         TvConnection connection = connectionWith(session);
         connection.connect("127.0.0.1");
-        connection.markReady();
+        connection.markReady(null);
         awaitState(connection, TvConnection.State.READY);
-        connection.markLost("The connection to the TV was lost");
+        connection.markLost(null, "The connection to the TV was lost");
         awaitState(connection, TvConnection.State.NONE);
         assertEquals("The connection to the TV was lost", connection.statusText());
         assertEquals(TvConnection.SendResult.NOT_CONNECTED, connection.send(20));
@@ -247,7 +279,7 @@ public class TvConnectionTest {
         FakeSession session = new FakeSession(false);
         TvConnection connection = connectionWith(session);
         connection.connect("127.0.0.1");
-        connection.markReady();
+        connection.markReady(null);
         awaitState(connection, TvConnection.State.READY);
         session.sendFailure = new IOException("socket gone");
         assertEquals(TvConnection.SendResult.NOT_CONNECTED, connection.send(20));
@@ -263,7 +295,7 @@ public class TvConnectionTest {
         FakeSession session = new FakeSession(false);
         TvConnection ready = connectionWith(session);
         ready.connect("127.0.0.1");
-        ready.markReady();
+        ready.markReady(null);
         awaitState(ready, TvConnection.State.READY);
         assertEquals(ready.state() == TvConnection.State.READY,
                 ready.send(19) == TvConnection.SendResult.SENT);

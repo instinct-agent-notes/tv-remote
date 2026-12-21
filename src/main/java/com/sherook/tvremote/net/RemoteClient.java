@@ -111,6 +111,8 @@ public final class RemoteClient implements Closeable {
     /** The fingerprint this phone paired with, or empty for a TV that has none stored yet. */
     private volatile String expectedFingerprint = "";
     private volatile Tls.FingerprintRecorder fingerprintRecorder;
+    /** True when the app closed this session itself: its reader must not report a disconnect. */
+    private volatile boolean closedByUs;
     private volatile boolean configured;
     private volatile DeviceInfo deviceInfo;
     private volatile int activeFeatures;
@@ -315,10 +317,11 @@ public final class RemoteClient implements Closeable {
             failure = t;
             ProtoLog.add("reader stopped: " + t);
         } finally {
+            boolean wasOpen = !closed;
             closed = true;
             ready = false;
             ProtoLog.add("connection closed");
-            if (listener != null) {
+            if (wasOpen && !closedByUs && listener != null) {
                 listener.onDisconnected(failure);
             }
         }
@@ -597,6 +600,7 @@ public final class RemoteClient implements Closeable {
      */
     @Override
     public void close() {
+        closedByUs = true;
         closed = true;
         sender.shutdownNow();
         SSLSocket taken;

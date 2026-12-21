@@ -15,7 +15,7 @@ public final class RemoteClientSession implements TvConnection.Session {
         this.client = new RemoteClient(host, identity, new RemoteClient.Listener() {
             @Override
             public void onReady(RemoteClient.DeviceInfo device) {
-                connection.markReady();
+                connection.markReady(RemoteClientSession.this);
             }
 
             @Override
@@ -34,7 +34,7 @@ public final class RemoteClientSession implements TvConnection.Session {
 
             @Override
             public void onDisconnected(Throwable cause) {
-                connection.markLost(TvConnection.plainFor(cause));
+                connection.markLost(RemoteClientSession.this, TvConnection.plainFor(cause));
             }
         });
         client.setExpectedFingerprint(expectedFingerprint, recorder);

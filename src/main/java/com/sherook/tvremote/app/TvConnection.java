@@ -445,18 +445,31 @@ public final class TvConnection {
     }
 
     /** Called by the session adapter when the TV finishes the handshake. */
-    public void markReady() {
-        if (!closed) {
+    public void markReady(Session source) {
+        if (closed) {
+            return;
+        }
+        synchronized (this) {
+            if (source != null && source != session) {
+                // A replaced session finishing late must not make the new one look ready.
+                return;
+            }
             // The set is up: whatever it said while booting no longer describes it.
             tvReportedBooting = false;
-            setState(State.READY, "Connected");
         }
+        setState(State.READY, "Connected");
     }
 
     /** Called by the session adapter when the connection ends. */
-    public void markLost(String reason) {
+    public void markLost(Session source, String reason) {
         if (closed) {
             return;
+        }
+        synchronized (this) {
+            if (source != null && source != session) {
+                // A stale session's goodbye. The live session is somebody else's business.
+                return;
+            }
         }
         Session lost = session;
         session = null;
