@@ -240,6 +240,16 @@ public final class RemoteMessages {
         public int textFieldCounter;
         public String textFieldValue;
         public String textFieldLabel;
+        /** The TV's live IME counter, from app_info.counter of a RemoteImeKeyInject (field 20). */
+        public int imeCounter;
+        /** True when field 20 carried an app_info counter, so 0 is not mistaken for "none". */
+        public boolean hasImeCounter;
+        /** The TV's live field counter, from text_field_status.counter_field of field 20. */
+        public boolean hasFieldCounter;
+        /** Counters echoed back by the TV in a RemoteImeBatchEdit (field 21): a fallback only. */
+        public int batchImeCounter;
+        public int batchFieldCounter;
+        public boolean hasBatchCounters;
     }
 
     public static Parsed parse(byte[] message) throws IOException {
@@ -352,6 +362,60 @@ public final class RemoteMessages {
                             parsed.volumeMuted = volume.readBool();
                         } else {
                             volume.skip();
+                        }
+                    }
+                    break;
+                }
+                case F_IME_KEY_INJECT: {
+                    // The TV's own IME state: app_info(1) carries the live ime counter,
+                    // text_field_status(2) carries the field counter and the field's value.
+                    Cursor inject = cursor.readMessage();
+                    while (inject.hasMore()) {
+                        int f = inject.nextField();
+                        if (f == 1) {
+                            Cursor appInfo = inject.readMessage();
+                            while (appInfo.hasMore()) {
+                                int g = appInfo.nextField();
+                                if (g == 1) {
+                                    parsed.imeCounter = appInfo.readInt();
+                                    parsed.hasImeCounter = true;
+                                } else {
+                                    appInfo.skip();
+                                }
+                            }
+                        } else if (f == 2) {
+                            Cursor status = inject.readMessage();
+                            while (status.hasMore()) {
+                                int g = status.nextField();
+                                if (g == 1) {
+                                    parsed.textFieldCounter = status.readInt();
+                                    parsed.hasFieldCounter = true;
+                                } else if (g == 2) {
+                                    parsed.textFieldValue = status.readString();
+                                } else if (g == 6) {
+                                    parsed.textFieldLabel = status.readString();
+                                } else {
+                                    status.skip();
+                                }
+                            }
+                        } else {
+                            inject.skip();
+                        }
+                    }
+                    break;
+                }
+                case F_IME_BATCH_EDIT: {
+                    Cursor batch = cursor.readMessage();
+                    while (batch.hasMore()) {
+                        int f = batch.nextField();
+                        if (f == 1) {
+                            parsed.batchImeCounter = batch.readInt();
+                            parsed.hasBatchCounters = true;
+                        } else if (f == 2) {
+                            parsed.batchFieldCounter = batch.readInt();
+                            parsed.hasBatchCounters = true;
+                        } else {
+                            batch.skip();
                         }
                     }
                     break;

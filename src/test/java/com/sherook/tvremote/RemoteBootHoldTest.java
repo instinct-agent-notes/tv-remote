@@ -62,6 +62,11 @@ public class RemoteBootHoldTest {
     private final java.util.List<Integer> keysWhileBooting =
             java.util.Collections.synchronizedList(new java.util.ArrayList<Integer>());
     private final CountDownLatch ready = new CountDownLatch(1);
+    /** What the phone's own text edit carried, captured by the mock TV. */
+    private final java.util.concurrent.atomic.AtomicInteger echoedImeCounter =
+            new java.util.concurrent.atomic.AtomicInteger(-1);
+    private final java.util.concurrent.atomic.AtomicInteger echoedFieldCounter =
+            new java.util.concurrent.atomic.AtomicInteger(-1);
 
     @Before
     public void startServer() throws Exception {
@@ -169,6 +174,69 @@ public class RemoteBootHoldTest {
                 }
             }
         }, "mock-tv-boot");
+        serverThread.start();
+    }
+
+    /** Serves one session that reports the TV's IME counters and records what the phone echoes. */
+    private void serveImeCounters() {
+        serverThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    SSLSocket socket = (SSLSocket) serverSocket.accept();
+                    accepts.incrementAndGet();
+                    socket.setSoTimeout(15000);
+                    InputStream in = socket.getInputStream();
+                    OutputStream out = socket.getOutputStream();
+                    Proto.writeDelimited(out, Proto.build(frame -> Proto.writeMessage(frame,
+                            RemoteMessages.F_CONFIGURE,
+                            Proto.build(configure -> {
+                                Proto.writeInt(configure, 1, TV_FEATURES);
+                                Proto.writeMessage(configure, 2, Proto.build(info -> {
+                                    Proto.writeString(info, 1, "B7K");
+                                    Proto.writeString(info, 2, "TCL");
+                                    Proto.writeString(info, 6, "7.0.1");
+                                }));
+                            }))));
+                    Proto.readDelimited(in);
+                    Proto.writeDelimited(out, Proto.build(frame -> Proto.writeMessage(frame,
+                            RemoteMessages.F_SET_ACTIVE,
+                            Proto.build(active -> Proto.writeInt(active, 1, TV_FEATURES)))));
+                    Proto.readDelimited(in);
+                    Proto.writeDelimited(out, startFrame(true));
+                    // The TV's own IME state: these are the counters an edit has to echo.
+                    Proto.writeDelimited(out, Proto.build(frame -> Proto.writeMessage(frame,
+                            RemoteMessages.F_IME_KEY_INJECT,
+                            Proto.build(inject -> {
+                                Proto.writeMessage(inject, 1, Proto.build(appInfo -> {
+                                    Proto.writeInt(appInfo, 1, 41);
+                                    Proto.writeString(appInfo, 10, "TV Remote");
+                                }));
+                                Proto.writeMessage(inject, 2, Proto.build(status -> {
+                                    Proto.writeInt(status, 1, 7);
+                                    Proto.writeString(status, 2, "abc");
+                                }));
+                            }))));
+                    socket.setSoTimeout(4000);
+                    long until = System.currentTimeMillis() + 4000;
+                    while (System.currentTimeMillis() < until) {
+                        byte[] frame = Proto.readDelimited(in);
+                        if (frame == null) {
+                            break;
+                        }
+                        RemoteMessages.Parsed message = RemoteMessages.parse(frame);
+                        if (message.field == RemoteMessages.F_IME_BATCH_EDIT) {
+                            echoedImeCounter.set(message.batchImeCounter);
+                            echoedFieldCounter.set(message.batchFieldCounter);
+                            break;
+                        }
+                    }
+                    socket.close();
+                } catch (Throwable t) {
+                    serverFailure.set(t);
+                }
+            }
+        }, "mock-tv-ime");
         serverThread.start();
     }
 
@@ -413,6 +481,21 @@ public class RemoteBootHoldTest {
         // The mock closes the socket; give it time, then write into the closed connection.
         assertTrue("the reader must report the end", disconnected.await(5, java.util.concurrent.TimeUnit.SECONDS));
         assertTrue("a dead session must not claim to be connected", !remote.isConnected());
+        remote.close();
+    }
+
+    /** A text edit must echo the counters the TV reported, not a counter of our own. */
+    @Test
+    public void aTextEditEchoesTheCountersTheTvReported() throws Exception {
+        serveImeCounters();
+        RemoteClient remote = client();
+        assertNotNull(remote.connect());
+        assertTrue("the session must come up", ready.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        Thread.sleep(300);
+        remote.typeCharacter("a");
+        serverThread.join(6000);
+        assertEquals("ime_counter must be the TV's", 41, echoedImeCounter.get());
+        assertEquals("field_counter must be the TV's", 7, echoedFieldCounter.get());
         remote.close();
     }
 

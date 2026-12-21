@@ -4,6 +4,25 @@ This repository starts at 1.2.0. Earlier builds (1.0.0 to 1.1.12) were shipped a
 the project was developed without version control, so they have no tags, commits or diffs here. Their
 notes are reconstructed from the build reports sent with each one, in [HISTORY.md](HISTORY.md).
 
+## 1.2.12 - versionCode 36
+
+One change: typing to the TV now carries the counters the TV asked for, which is why text was
+disappearing into a set that never complained.
+
+- **Text edits echo the TV's own IME counters.** The set sends its live `ime_counter` and
+  `field_counter` in field 20 when a text field comes up. The parser had no case for that message, so
+  every edit we sent carried `field_counter` 0 and a counter we made up ourselves, and the TV threw
+  each one away without an error. That is exactly what "type and nothing appears" looks like.
+- **Field 21's counters are now a fallback only.** They arrive as a stale placeholder on real
+  hardware, so they are used only when the TV has never sent field 20.
+- **Typing goes out as batch edits (field 21)**, the channel the protocol defines for text, instead
+  of a phone-sent field 20, which no capture shows a TV accepting.
+- **The protocol log now says what happened**: each text edit logs the `ime_counter` and
+  `field_counter` it used, and each field-21 echo from the TV logs whether the field counter moved
+  forward. An advanced counter means the TV took the edit; unchanged means it did not.
+- Unhandled TV messages now log their byte length too (field 24 still shows up and is still
+  unidentified in the public protocol).
+
 ## 1.2.11 - versionCode 35
 
 Five changes: the microphone is gone, and four connection fixes.
