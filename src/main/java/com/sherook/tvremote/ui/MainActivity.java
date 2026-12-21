@@ -119,7 +119,10 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                         new Runnable() {
                             @Override
                             public void run() {
-                                if (!isFinishing() && connection.state() != TvConnection.State.READY) {
+                                // Only with positive evidence the set is off. A TV that is on but
+                                // slow to answer is CONNECTING too, and a POWER key would turn it
+                                // off; 1.2.10 did exactly that three seconds after launch.
+                                if (!isFinishing() && connection.evidenceTvIsOff()) {
                                     wake(device, false);
                                 }
                             }
@@ -893,9 +896,11 @@ public class MainActivity extends Activity implements TvConnection.Listener {
                 // The packet goes out first, unconditionally: a connect attempt the app started by
                 // itself must never stand between a press and its packet.
                 WakeOnLan.send(mac, broadcast, device.host);
-                // Then the flag: one POWER key once a session exists, so a set whose network stack
-                // woke but whose panel did not gets the request the physical remote sends.
-                connection.requestPowerOnBoot();
+                // The power key belongs to a press. The launch path never asks for it, because the
+                // set may simply be on and slow, and a POWER key would turn it off.
+                if (announce) {
+                    connection.requestPowerOnBoot();
+                }
                 // Watch the state closely and stop the moment the set is READY. The old loop slept
                 // 1.5 s at a time and asked for a connection on every third pass, which closed the
                 // session that had just come up and started the whole wake again.
