@@ -108,6 +108,9 @@ public final class RemoteClient implements Closeable {
     private volatile OutputStream output;
     private Thread reader;
     private volatile boolean closed;
+    /** The fingerprint this phone paired with, or empty for a TV that has none stored yet. */
+    private volatile String expectedFingerprint = "";
+    private volatile Tls.FingerprintRecorder fingerprintRecorder;
     private volatile boolean configured;
     private volatile DeviceInfo deviceInfo;
     private volatile int activeFeatures;
@@ -132,6 +135,12 @@ public final class RemoteClient implements Closeable {
         this.host = host;
         this.identity = identity;
         this.listener = listener;
+    }
+
+    /** Pins this session to one TV. An empty fingerprint learns the first certificate seen. */
+    public void setExpectedFingerprint(String fingerprint, Tls.FingerprintRecorder recorder) {
+        this.expectedFingerprint = fingerprint == null ? "" : fingerprint;
+        this.fingerprintRecorder = recorder;
     }
 
     /** Overrides the remote port, for tests against a local endpoint. */
@@ -204,12 +213,19 @@ public final class RemoteClient implements Closeable {
     public DeviceInfo connect() throws IOException {
         ProtoLog.add("TLS connect " + host + ":" + port);
         try {
-            socket = Tls.connect(Tls.clientContext(identity), host, port, CONNECT_TIMEOUT_MS);
+            socket = Tls.connect(
+                    Tls.clientContext(identity, expectedFingerprint, fingerprintRecorder),
+                    host, port, CONNECT_TIMEOUT_MS);
             ProtoLog.add("TLS ok, protocol " + socket.getSession().getProtocol());
         } catch (ConnectException | NoRouteToHostException | SocketTimeoutException e) {
             throw new TvErrors.NoTvServiceException(
                     "Nothing answered on port " + port + " at " + host, e);
         } catch (SSLException e) {
+            if (hasCause(e, java.security.cert.CertificateException.class)) {
+                // The pin did its job: something answered, and it is not the paired TV.
+                throw new TvErrors.NotThePairedTvException(
+                        "The TV at " + host + " is not the one this phone paired with", e);
+            }
             throw new TvErrors.NotAndroidTvException(
                     "The TV refused the connection. It may need to be paired again.", e);
         } catch (GeneralSecurityException e) {
@@ -259,6 +275,18 @@ public final class RemoteClient implements Closeable {
                 throw new IOException("interrupted while connecting", e);
             }
         }
+    }
+
+    private static boolean hasCause(Throwable start, Class<? extends Throwable> type) {
+        Throwable current = start;
+        int guard = 0;
+        while (current != null && guard++ < 10) {
+            if (type.isInstance(current)) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     private void readLoop() {

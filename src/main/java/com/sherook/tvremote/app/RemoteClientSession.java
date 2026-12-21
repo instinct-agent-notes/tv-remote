@@ -9,7 +9,9 @@ import java.io.IOException;
 public final class RemoteClientSession implements TvConnection.Session {
     private final RemoteClient client;
 
-    public RemoteClientSession(String host, Identity identity, final TvConnection connection) {
+    public RemoteClientSession(String host, Identity identity, final TvConnection connection,
+            String expectedFingerprint,
+            com.sherook.tvremote.net.Tls.FingerprintRecorder recorder) {
         this.client = new RemoteClient(host, identity, new RemoteClient.Listener() {
             @Override
             public void onReady(RemoteClient.DeviceInfo device) {
@@ -35,6 +37,7 @@ public final class RemoteClientSession implements TvConnection.Session {
                 connection.markLost(TvConnection.plainFor(cause));
             }
         });
+        client.setExpectedFingerprint(expectedFingerprint, recorder);
         client.setImeListener(new RemoteClient.ImeListener() {
             @Override
             public void onTextField(boolean focused, String label) {

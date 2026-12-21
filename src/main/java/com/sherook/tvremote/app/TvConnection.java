@@ -544,6 +544,10 @@ public final class TvConnection {
             return "The TV is not answering at " + host + ". It may be asleep, or its address may "
                     + "have changed. Tap the name at the top to pick it again.";
         }
+        if (cause instanceof com.sherook.tvremote.net.TvErrors.NotThePairedTvException) {
+            return "The TV at this address is not the one this phone paired with. If you changed "
+                    + "the TV, forget it and pair again.";
+        }
         if (cause instanceof com.sherook.tvremote.net.TvErrors.NotAndroidTvException) {
             return "The TV refused the session. On the TV, open Settings > Apps > See all apps > "
                     + "Show system apps > Android TV Remote Service > Storage > Clear data, then pair again.";
@@ -570,6 +574,10 @@ public final class TvConnection {
     private static String plainSentence(Throwable cause) {
         if (cause == null) {
             return "Disconnected";
+        }
+        if (cause instanceof com.sherook.tvremote.net.TvErrors.NotThePairedTvException) {
+            return "The TV at this address is not the one this phone paired with. If you changed "
+                    + "the TV, forget it and pair again.";
         }
         if (cause instanceof com.sherook.tvremote.net.TvErrors.TvBootTimeoutException) {
             return "The TV did not finish starting up, so it was not woken.";

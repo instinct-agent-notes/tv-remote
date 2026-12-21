@@ -52,6 +52,8 @@ public class RemoteBootHoldTest {
     private Thread serverThread;
     private final AtomicReference<Throwable> serverFailure = new AtomicReference<Throwable>();
     private final AtomicInteger accepts = new AtomicInteger();
+    /** Set by the pin test: the mock is expected to have its handshake refused. */
+    private volatile boolean expectRefusal;
     private final AtomicInteger bootSignals = new AtomicInteger();
     /** Key codes the mock TV received after it reported started=true: must always be empty. */
     private final java.util.List<Integer> keysAfterStart =
@@ -161,7 +163,9 @@ public class RemoteBootHoldTest {
                     }
                     socket.close();
                 } catch (Throwable t) {
-                    serverFailure.set(t);
+                    if (!expectRefusal) {
+                        serverFailure.set(t);
+                    }
                 }
             }
         }, "mock-tv-boot");
@@ -331,6 +335,45 @@ public class RemoteBootHoldTest {
                 1, keysWhileBooting.size());
         assertEquals(Integer.valueOf(KeyCodes.POWER), keysWhileBooting.get(0));
         connected.await(3, java.util.concurrent.TimeUnit.SECONDS);
+        remote.close();
+    }
+
+    /** A TV that presents a different certificate is refused, not silently trusted. */
+    @Test
+    public void aDifferentCertificateIsRefused() throws Exception {
+        expectRefusal = true;
+        serve(BOOT_THEN_READY, 200);
+        RemoteClient remote = client();
+        remote.setExpectedFingerprint("00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF", null);
+        remote.setHandshakeTimeoutMillis(2000);
+        try {
+            remote.connect();
+            fail("a certificate that is not the pinned one must be refused");
+        } catch (TvErrors.NotThePairedTvException expected) {
+            String sentence = TvConnection.plainFor(expected);
+            assertTrue("plain sentence, no code: " + sentence,
+                    sentence.contains("paired") && !sentence.contains("Exception"));
+        }
+        remote.close();
+    }
+
+    /** A TV paired before fingerprints were stored is pinned on first sight, not refused. */
+    @Test
+    public void aTvWithNoStoredFingerprintIsPinnedOnFirstSight() throws Exception {
+        serve(BOOT_THEN_READY, 200);
+        final java.util.concurrent.atomic.AtomicReference<String> learned =
+                new java.util.concurrent.atomic.AtomicReference<String>();
+        RemoteClient remote = client();
+        remote.setExpectedFingerprint("", new com.sherook.tvremote.net.Tls.FingerprintRecorder() {
+            @Override
+            public void remember(String fingerprint) {
+                learned.set(fingerprint);
+            }
+        });
+        remote.setHandshakeTimeoutMillis(2000);
+        assertNotNull("the existing pairing must keep working", remote.connect());
+        assertNotNull("the fingerprint must be learned so it can be pinned", learned.get());
+        assertTrue("a real fingerprint, not an empty one", learned.get().length() > 20);
         remote.close();
     }
 
